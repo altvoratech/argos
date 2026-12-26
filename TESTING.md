@@ -24,7 +24,7 @@ git config core.hooksPath .githooks
 
 The push hook tests a copy of each commit, in a temporary folder. The files on the disk may be right while the commit is broken. A secret removed in a later commit still blocks the push, because the first one would be published too.
 
-Hooks can be skipped with `--no-verify`, and CI cannot. But CI only runs after the push, so replace a secret that got there.
+Keep both Git hooks enabled. CI runs only after the push, so rotate any secret that reached the remote. A push to `main` runs CI, not an npm release. [Publishing](#releasing-to-npm) requires a separate version tag and owner approval.
 
 ## Documents that change together
 
@@ -59,17 +59,65 @@ docker stop argos-test
 
 ### Souei
 
-The rules of the structure need `souei` in the `PATH`: `npm install --global @altvoratech/souei`.
+`go test -count=1 ./internal/souei ./internal/cli -run 'Souei|Structure|Impact'` checks opt-in and map handling. For the integration tests put `souei` on `PATH` and run once with 0.1.1 (`project-map.json`) and once with the unified scanner (`souei.json`). Without it, only the real scans are skipped.
+
+### Guided setup
+
+Run `go test -race ./internal/setup ./internal/config ./internal/cli ./internal/guard ./internal/skills ./internal/policy` for prompt choices, cancellation, configuration edits, stale previews, protected files and agent hooks. In a disposable Git checkout, try `argos init` in a terminal, decline the initial offer, then run `argos setup`. Compare the preview with the files after confirmation. Repeat with `q`, a declined confirmation and an existing Claude settings file. Check `argos skill check` after generating the guide. Scripts can use `argos init --skill --guard-skills` without terminal input.
+
+### User and project agent connections
+
+Run `go test -race ./internal/cli ./internal/guard ./internal/setup ./internal/policy` for consent, duplicate connections, edited integrations, rollback and preservation of personal Claude settings. The npm smoke test uses a temporary home, moves the executable and switches back, then removes user integrations without touching a project hook. Never point integration tests at a real home.
+
+With Pi on `PATH`, run `node npm/pi.mjs "$HOME/.local/bin/argos"` and repeat with `--tui`. This uses a temporary home and a local HTTP provider fixture. In the terminal, approve only the first service file, decline the second and exit with Ctrl+D. The test checks that a partial read cannot satisfy the project rule and that headless execution cannot grant approval.
+
+To check which hook actually ran, use a disposable account and a temporary Git checkout. Create an empty `.env` with no credentials. Restart the connected agent and request a read of that file. Expect `Argos [global] (secret)` with a user hook or `Argos [project] (secret)` with a project hook. `doctor --user` reports installed files, not a runtime decision. Never use real credentials as test data.
+
+### Git hooks and CI setup
+
+Use `go test -race ./internal/setup ./internal/cli -run 'GitHooks|HookCommand|CI|SetupGit|SetupIntegration|InitialRange'`. The tests use disposable Git repositories: a real commit and push, a custom hook, a stale preview, a missing lock entry, and the verification step extracted from the generated workflow. The latter runs offline, not on GitHub. Check that a secret added and then removed still blocks the range, and that a new branch at the default tip does not recheck unrelated history.
+
+The npm smoke test declines, accepts and repeats both sections, then checks a clean and a rejected commit with the local launcher. Do not install generated hooks over this repository's custom `.githooks`. To test root warnings, generate the guide and OMP extension in a disposable checkout whose `verify.root` excludes both directories. Ignore just the generated files and confirm another file in `.omp/` still fails.
+
+### OMP approvals
+
+Run `go test -race ./internal/guard ./internal/policy ./internal/cli` and the Node 24 npm smoke test below. The latter loads both scopes, changes input under a reused ID and checks origin labels, one-time approval, cancellation, session isolation and context resets. It also checks a global Claude hook against a project creation rule after removing the project hook. Repeat the Pi exercise with `--both --tui`: a read with one permitted use must cover one write and each service creation must prompt once.
+
+In a disposable Git project with the previous OMP extension, run `argos setup agents` with the same installation. Decline the update, then repeat and confirm. An edited extension must stop setup. Restart OMP. Use the [creation rule](docs/usage.md#guard) and request two new files in `src/services/` and one in a subfolder. A session approval covers only the first directory. Compare two distinct script prompts: the numbers and detected effects should identify them without displaying code. Do not count OMP's own prompts as Argos decisions.
+
+### Project skills
+
+Run `go test -race ./internal/skills ./internal/config ./internal/policy ./internal/guard ./internal/cli` for guide ownership, local discovery, rule validation, shell targets and the read lifecycle. The hook tests use local documents and event payloads, not a paid model.
+
+For a live check, create a disposable Git project with `argos init --skill`, connect one agent and enable a rule requiring `argos` for `src/**`. Run `argos update` and restart the agent. Approve one edit without a read; the next edit must ask again. A full read of `.agents/skills/argos/SKILL.md` should remove that prompt until compaction. Set `on_missing = "deny"` to test strict refusal. Repeat in a subagent and with the other adapter. Do not run this against a working checkout or the user's global settings.
 
 ### npm packages
 
+Use Node.js 24, npm, Go, Git, `tar` and `diff`. Run these commands in your own terminal or CI with dedicated output directories. Use your own platform in the last command. A connected agent can refuse to launch the smoke script because its test cases mention `.env` and `node_modules`. Such a refusal does not mean the tests ran. Do not disable protection to run them.
+
 ```sh
+go mod verify
+go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+node --test npm/*.test.mjs
 npm/build.sh binaries
 node npm/pack.mjs binaries dist --all
+node npm/release.mjs dist
 node npm/smoke.mjs dist linux-x64
 ```
 
-It installs the packages in an empty project and commits a secret, which must be refused.
+These commands do not publish. The packer checks the target, executable permissions, licenses, README links and extracted contents. `release.mjs dist` checks all five manifests and prints SHA-512 digests. The smoke test serves the tarballs on loopback with an empty npm cache, installs **only the main package** as a dev dependency and repeats from the lockfile. It exercises npm scripts, project and user hooks, exit codes, signals, a staged secret, a temporary global install, scoped npx, missing optional dependencies and production installs. It removes its temporary home afterwards.
+
+CI runs the installation on Linux and macOS (x64 and arm64) with Node.js 24 and also Linux x64 with Node.js 18. On Node 24 the smoke test also connects a native Argos binary in a checkout with no `package.json` or `node_modules`. The extension must refuse a secret read with an empty `PATH`, not merely fail to launch. Use a real agent session to check its loader and prompts; the smoke test exercises the generated commands and the extension's tool handler, not those applications.
+
+### Releasing to npm
+
+Only the owner authorizes publication. Do not push a `v*` tag as a test.
+
+1. Make `altvoratech/argos` public, restrict release tags and configure the GitHub `npm` environment to require the owner's review. The workflow alone cannot enforce the reviewer list.
+2. Confirm ownership of `@altvoratech/argos` and its `-linux-x64`, `-linux-arm64`, `-darwin-x64` and `-darwin-arm64` packages. The workflow refuses unregistered names. For a first release the owner can use [staged publishing](https://docs.npmjs.com/staged-publishing/) with a separate prerelease to register each name. **Even staging creates a public `0.0.0-stage` placeholder for a new package.** Do not approve the bootstrap prerelease.
+3. Configure [trusted publishing](https://docs.npmjs.com/trusted-publishers/) for each package: GitHub Actions, `altvoratech/argos`, `release.yml`, environment `npm`, direct publishing enabled. Require 2FA, disallow write tokens and schedule the first OIDC publication within two days of configuration.
+4. Finalize the version in `npm/argos/package.json` and date the release in `CHANGELOG.md`. Only after owner confirmation, tag that commit on `main` with `v` followed by the exact version. The tag reruns CI, including Postgres, Souei, module and vulnerability checks, macOS and the package matrix.
+5. Review the tested artifacts before approving the environment. Release verifies existing versions by integrity, publishes binaries before the launcher with provenance, then tests a public installation without publishing credentials. For an interrupted run, reuse the same artifacts. An integrity mismatch must stop the release; never overwrite or silently skip a different package.
 
 ## Writing tests
 

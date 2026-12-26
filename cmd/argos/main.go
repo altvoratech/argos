@@ -3,7 +3,6 @@ package main
 
 import (
 	"errors"
-	"flag"
 	"fmt"
 	"os"
 
@@ -15,7 +14,7 @@ func main() {
 	err := cli.Run(os.Args[1:])
 	var status cli.Status
 	switch {
-	case err == nil, errors.Is(err, flag.ErrHelp):
+	case err == nil:
 	case errors.As(err, &status):
 		os.Exit(check.Level(status).ExitCode())
 	default:

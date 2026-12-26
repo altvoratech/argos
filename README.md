@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  <strong>Watches while you sleep, and asks before the agent acts</strong><br>
-  Watches your project and your machine, checks what enters the repository and answers coding agents.
+  <strong>Project rules for Git and coding agents</strong><br>
+  You choose the rules. Argos checks commits, pushes and actions by connected agents.
 </p>
 
 <p align="center"><strong>English</strong> · <a href="README.pt-BR.md">Português</a></p>
@@ -18,31 +18,11 @@
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
-**Argos** is one binary with one file of rules, `argos.toml`. It watches disk, services, Postgres and job queues, finds secrets and broken rules before a commit or a push, and tells an agent no when you said no.
+**Argos** checks changes before they enter Git and actions before a connected agent executes them. Connect an agent once for your account or just for one checkout. Built-in agent checks work without configuration. Each project can add rules in `argos.toml`.
 
-```text
-$ argos check
-✓ ok        disk/root      / is 60% full, 96 GB free
-✓ ok        http/api       answered in 42ms
-! warning   postgres/main  2 transactions left open for more than 1m
-✗ critical  jobs/queue     import failed 3 times in a row
-```
+## What it checks
 
-## What it does
-
-- **Disk:** notices how fast the space is ending, not only how much is left, and names who is writing.
-- **Services:** checks that an address answers, with retries so that one lost request is not an outage.
-- **Postgres:** connections in use, forgotten transactions, slow queries, lock waits and size.
-- **Job queues in a table:** stuck jobs and failures in a row, with the table and columns you choose.
-- **Memory:** records each problem as an episode. The next time, the alert says how it ended before:
-
-```text
-! app: WARNING disk/root: / will be full in 3m2s: losing 170 MB/s, 31 GB free.
-  Writing now: systemd-coredump (1.4 GB). systemd-coredump did this 2 times before:
-  it took up to 32 GB and gave back 100%. That does not fit in this disk now
-```
-
-- **Repository:** finds secrets and broken rules before the commit or the push, reading the content from Git:
+**Git:** Argos reads the staged content for a commit and checks each outgoing commit on push. It reports the rule and the file without printing secrets.
 
 ```text
 $ argos verify
@@ -52,26 +32,43 @@ $ argos verify
     changed without theme.generated.css. Run: npm run tokens
 ```
 
-- **Agents:** once connected, they ask Argos before each action. It refuses changes after "do not change anything" and reading secrets, and asks you before destructive commands. Afterwards, another model can judge the work, with quotes that Argos checks:
+**Connected agents:** Argos lets routine edits through, refuses reads of secrets and asks you before destructive actions. If you say “do not change anything”, it refuses edits until your next message.
 
 ```text
-Argos (create/services): New files here need the permission of the user. Reuse a service that exists.
+Argos #1 · main agent · write
+Argos [global] (create/services): New files here need the permission of the user. Reuse a service that exists. [src/services/api.ts]
+Session: create/services in src/services/ only (no subfolders).
 Allow this action?
   ❯ No
     Yes, only this time
+    Yes, for this session
 ```
 
-Argos does not stop programs, restart services, change databases or edit your files. It can only refuse a commit, a push and an action of an agent that you connected. When it cannot measure something, it says `unknown`, never `ok`.
+Here `[global]` means the hook installed for your account enforced a **project** rule. A hook installed only in this checkout shows `[project]`. See [identifying the active hook](docs/usage.md#identifying-the-active-hook) to update older hooks or resolve duplicates.
+
+A one-time approval never covers the next action. [OMP session approval](docs/usage.md#approval-in-oh-my-pi) covers only the displayed creation rule and directory. Argos is not a sandbox: it does not see commands run outside connected agents or Git hooks. `verify` never stages or edits your files.
 
 ## Installation
 
-As a development dependency of your project:
+For unreleased changes, [build from source](#build-from-source). For a published version, install the CLI with npm. **Installing the CLI does not connect agents or change Git hooks.**
+
+```sh
+npm install --global @altvoratech/argos
+argos doctor --user
+```
+
+To protect several projects, run `argos setup --user` yourself. Select Claude Code, Oh My Pi or Pi, review the files and confirm. Enter skips each choice. Restart the selected agents. To limit a connection to one checkout instead, use `argos setup agents` there.
+
+For a team or CI, you can pin Argos as a **development dependency** instead. Commit `package.json` and `package-lock.json` so everyone uses the same version. No global Argos or Go installation is needed.
 
 ```sh
 npm install --save-dev @altvoratech/argos
+./node_modules/.bin/argos --version
 ```
 
-npm downloads only the binary for your system: Linux or macOS, on x64 or arm64.
+Requires Node.js 18+ on Linux or macOS (x64 or arm64). npm selects the native binary. Keep optional dependencies enabled. Repository checks need Git 2.35+.
+
+To try the CLI once: `npx @altvoratech/argos --version`. The unscoped npm package `argos` is unrelated. Before removing the CLI, disconnect its [agent integrations](docs/usage.md#agent-integrations) and Git hooks.
 
 ### Build from source
 
@@ -85,46 +82,31 @@ sh scripts/check.sh .
 go build -o "$HOME/.local/bin/argos" ./cmd/argos
 ```
 
-The hooks make Argos check every commit that you push. [TESTING.md](TESTING.md) explains each check.
+The `git config` step enables this repository's own Git checks. It does not affect your other projects. Make sure `$HOME/.local/bin` is on your `PATH`. [TESTING.md](TESTING.md) explains each check.
 
 ## Getting started
 
-At the root of the project:
+For project-specific rules, run these at the Git root. Replace `argos` with `./node_modules/.bin/argos` for a local npm installation.
 
 ```sh
 argos init     # creates argos.toml
-argos check    # measures everything once
+argos doctor   # checks the installation and configuration
 argos verify   # checks the staged changes
 ```
+
+See the [usage guide](docs/usage.md) for scripts, hooks, CI and troubleshooting.
+
+[Souei](https://github.com/altvoratech/souei) is optional. To check imports, use `argos init --souei` instead of `argos init`, or set `structure = true` under `[verify]` in an existing project. Install Souei separately.
+
+[Guided setup](docs/usage.md#argos-setup) lets you choose skills, Souei and agent connections. `argos setup hooks` proposes Git checks for commits and pushes. `argos setup ci` proposes GitHub Actions for npm projects. Review the changes before saving. `argos update` refreshes only the generated guide.
 
 Choose what to protect in `argos.toml`:
 
 ```toml
 version = 1
 
-[notify]
-webhook_env = "ARGOS_WEBHOOK"
-format = "discord"
-
-[[disk]]
-name = "root"
-path = "/"
-
-[[http]]
-name = "api"
-url = "https://api.example.com/health"
-
-[[postgres]]
-name = "main"
-url_env = "DATABASE_URL"
-
-[[jobs]]
-name = "queue"
-url_env = "DATABASE_URL"
-table = "job_runs"
-kind = "kind"
-
 [verify]
+links = true
 
 [[verify.forbid]]
 name = "no-debugger"
@@ -138,21 +120,22 @@ run = "npm test"
 on = ["push"]
 ```
 
-Addresses with passwords stay in environment variables. The file can go into Git.
+Version the rules with the project. To run them automatically, configure [Git hooks](docs/usage.md#git-hooks) and CI.
 
 ## Where to use it
 
 | Where | Command |
 |---|---|
-| Terminal, scripts and CI | `argos check` exits with 0 ok, 1 warning, 2 critical, 3 unknown |
-| Git hooks and CI | `argos verify` blocks a commit or a push with secrets or broken rules |
-| Terminal and agents | `argos impact` shows which pages and areas a change touches |
-| Before an agent acts | `argos connect claude` or `argos connect omp` makes it ask first |
-| After a session with an agent | `argos judge` tells what was done without your authorization, `argos requests` lists what you asked, and `argos context` measures its window |
-| Cron | `argos check --notify` warns once per problem |
-| Your machine or a server | `argos watch` keeps watching and catches a disk filling up in seconds |
+| Git hooks and CI | `argos verify` checks commits and pushes against the project rules |
+| Terminal and agents | `argos impact` shows affected pages and areas with Souei |
+| Before an agent acts | `argos setup agents` for one project, `argos setup --user` for all projects |
+| After changing project rules | `argos update` refreshes the optional project guide |
 
-`argos help <command>` shows the options. The [usage guide](docs/usage.md) has every setting, the systemd service and the limits of each check.
+`argos help <command>` shows the options.
+
+## Future implementations
+
+The priority is to [validate project protection](docs/roadmap.md#current-focus-protecting-a-project) before expanding infrastructure monitoring, notifications and AI session analysis. Existing commands for these areas remain available in the [usage guide](docs/usage.md).
 
 ## License
 

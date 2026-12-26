@@ -135,6 +135,43 @@ func TestCommands(t *testing.T) {
 	}.verify(t, c, Rules{})
 }
 
+func TestLiteralExamples(t *testing.T) {
+	c := checkout(t)
+	table{
+		"allow": {
+			`echo .env`, `printf '%s' .env`, `grep .env docs/guide.md`, `rg .env docs/guide.md`,
+			`python3 -c "print('.env')"`, `node -e 'console.log(".env")'`,
+			"python3 - <<'PY'\n# Path('.env').unlink()\nprint('Example:', '.env')\nPY",
+			"node <<'JS'\n// fs.unlinkSync('.env')\nconsole.log(`.env`);\nJS",
+			`python3 -c 'print("Path(x).unlink()")'`, `node -e 'console.log("fs.unlink()")'`,
+			"cat <<'DOC' > docs/guide.md\ncat .env\nPath('.env').unlink()\nDOC",
+		},
+		"deny secret": {
+			`echo "$(cat .env)"`, `echo example < .env`, `grep .env .env`, `grep .env -e KEY`,
+			`python3 -c "print(open('.env').read())"`, `node -e 'console.log(fs.readFileSync(".env"))'`,
+			`python3 -c "print = open; print('.env')"`, `node -e 'console.log(".env"); fs.readFileSync(".env")'`,
+			"node -e '// example\u2028fs.readFileSync(\".env\")'",
+			"python3 - <<PY\nprint('.env', '$value')\nPY",
+		},
+		"ask indirect": {
+			`python3 -c "print(Path('x').unlink())"`, `node -e 'console.log(fs.unlinkSync("x"))'`,
+			"python3 - <<'PY'\n# example\nprint('ok')\nPath('x').unlink()\nPY",
+			"node -e 'console.log(`${fs.unlinkSync(\"x\")}`)'",
+			`python3 -c "print(f'{p.unlink()}')"`, `python3 -c "print(1) // p.unlink()"`,
+		},
+	}.verify(t, c, Rules{})
+	for code, want := range map[string]string{
+		`print(".env")`: "", `console.log('.env')`: "", `# p.unlink()`: "", `// p.unlink()`: "",
+		`print(open(".env").read())`: "secret", `console.log(fs.readFileSync('.env'))`: "secret",
+		`print(1) // p.unlink()`: "indirect", `console.log(p.unlink())`: "indirect",
+	} {
+		found := Evaluate(t.Context(), Call{Tool: "eval", Cwd: c.Cwd, Code: code}, Rules{})
+		if len(found) == 0 && want != "" || len(found) > 0 && found[0].Rule != want {
+			t.Errorf("%s: want %q, got %+v", code, want, found)
+		}
+	}
+}
+
 func TestNewFilesNeedPermission(t *testing.T) {
 	c := checkout(t)
 	set, err := glob.Compile([]string{"services/**"})
@@ -153,6 +190,135 @@ func TestNewFilesNeedPermission(t *testing.T) {
 	table{"ask create/services": ways, "allow": {"echo x > services/api.ts", "touch src/b.ts"}}.verify(t, c, rules)
 	allowed = true
 	table{"allow": {"touch services/b.ts", "mkdir services/sub"}}.verify(t, c, rules)
+}
+
+func TestSkillTargets(t *testing.T) {
+	c := checkout(t)
+	must(t, os.Symlink("src/a.ts", filepath.Join(c.Cwd, "input")))
+	must(t, os.Symlink("services/api.ts", filepath.Join(c.Cwd, "output")))
+	must(t, os.Symlink("../docs/guide.md", filepath.Join(c.Cwd, "services/instructions")))
+	rules := Rules{Project: func(root string) (*Project, error) {
+		return &Project{SkillCheck: func(rel, action string) []Finding {
+			if action == "read" && rel == "src/a.ts" || action == "write" && (rel == "services/api.ts" || rel == "services/instructions") {
+				return []Finding{{Outcome: Deny, Rule: "skill/" + action, Reason: "Read the skill first.", Detail: rel}}
+			}
+			return nil
+		}}, nil
+	}}
+	table{
+		"deny skill/read": {
+			"cat src/a.ts", "cat input", "head -n 2 src/*.ts", "grep x src/a.ts", "rg x src/a.ts", "wc < src/a.ts",
+			"(cd src && bash -c 'sed -n 1p a.ts')", "cp src/a.ts draft", "awk '{print $1}' src/a.ts",
+			"git -C docs show HEAD:src/a.ts", "git diff -- src/a.ts", `python3 -c "print(open('src/a.ts').read())"`,
+			`node -e "fs.readFileSync('src/a.ts')"`,
+		},
+		"deny skill/write": {
+			"echo x > services/api.ts", "tee output", "sed -i 's/x/y/' services/api.ts", "rm services/api.ts",
+			"git -C services rm api.ts", "git mv services/api.ts draft/api.ts", "mv services/api.ts draft/",
+			"git restore -- services/api.ts", "cp docs/guide.md services/instructions", "touch services/instructions",
+			"sort --output=services/api.ts docs/guide.md", "curl -oservices/api.ts http://localhost",
+			"cd services && sh -c 'echo x >> api.ts'", `python3 -c "open('services/api.ts', 'w')"`,
+			`node -e "fs.unlinkSync('services/api.ts')"`,
+		},
+		"allow": {
+			"cat services/api.ts", "echo x > src/a.ts", "rm output", "echo src/a.ts", "grep src/a.ts docs/guide.md",
+			"cat services/instructions", "cat docs/guide.md", "git restore --staged services/api.ts",
+		},
+	}.verify(t, c, rules)
+
+	root, err := filepath.EvalSymlinks(c.Cwd)
+	must(t, err)
+	for _, call := range []Call{
+		{Tool: "read", Cwd: c.Cwd, Reads: []string{"input:1-2:raw"}},
+		{Tool: "edit", Cwd: c.Cwd, Writes: []string{"output"}},
+	} {
+		rel := "src/a.ts"
+		if call.Tool == "edit" {
+			rel = "services/api.ts"
+		}
+		got := Evaluate(t.Context(), call, rules)
+		if len(got) != 1 || got[0].Outcome != Deny || got[0].Path != filepath.Join(root, rel) ||
+			got[0].Reason != "Read the skill first." || got[0].Detail != rel {
+			t.Errorf("%s through a symlink: %+v", call.Tool, got)
+		}
+	}
+}
+
+func TestSkillGuardCommands(t *testing.T) {
+	c := checkout(t)
+	must(t, os.Symlink("node_modules/.bin/argos", filepath.Join(c.Cwd, "launcher")))
+	table{
+		"deny self-defense": {
+			"argos guard", "echo '{}' | node_modules/.bin/argos guard", "./launcher guard",
+			"env -u CLAUDECODE npx --yes @altvoratech/argos@latest guard", "npm exec -- argos guard",
+			"node ./node_modules/@altvoratech/argos/bin/argos.js guard", "pnpm dlx @altvoratech/argos guard",
+			"npx -c 'argos guard'", "bash -c 'command argos guard'", `argos "$action"`,
+			"node npm/argos/bin/argos.js readonly off",
+			"argos setup", "argos setup skills", "npx @altvoratech/argos setup agents", "./launcher setup souei", "argos init --setup",
+			"argos setup hooks", "argos setup ci", "npx @altvoratech/argos setup hooks", "./launcher setup ci",
+		},
+		"ask guard-config": {
+			"argos skill init", "argos skill update", "npx @altvoratech/argos init --skill",
+			"argos update", "./launcher update", "npm run argos -- update",
+			"node_modules/.bin/argos init -skill=true", "npm exec -- argos skill update",
+			"echo x > .github/workflows/check.yml", "rm .github/workflows/ci.yaml", "mv .github/workflows saved",
+		},
+		"allow": {"argos skill list", "argos init", "argos help guard", "argos help allow", "argos update --help",
+			"argos setup --help", "argos setup skills -h", "argos setup ci --help", "argos setup hooks -h",
+			"argos skill update -h", "echo argos guard", "grep 'argos guard' docs/guide.md",
+			"cat .github/workflows/ci.yml", "touch .github/workflows-old/ci.yml"},
+	}.verify(t, c, Rules{})
+	c.ReadOnly = true
+	table{"deny read-only": {"argos skill init", "argos init --skill", "argos update"}}.verify(t, c, Rules{})
+}
+
+func TestAgentIntegrations(t *testing.T) {
+	c := checkout(t)
+	must(t, os.Symlink("node_modules/.bin/argos", filepath.Join(c.Cwd, "launcher")))
+	must(t, os.Symlink(".pi/extensions/argos.ts", filepath.Join(c.Cwd, "extension")))
+	table{
+		"deny self-defense": {
+			"argos setup --user", "argos setup agents --user", "argos --user setup",
+			"argos uninstall", "argos uninstall --project omp", "argos uninstall pi --user",
+			"argos --project uninstall claude", "argos uninstall --user",
+			"argos connect claude --user", "argos connect --user omp", "argos --user connect pi",
+			"argos connect pi -user=true", `argos connect pi "$scope"`, "xargs argos connect pi",
+			"./launcher uninstall --project", "./launcher --user connect pi",
+			"npm run argos -- connect pi --user", "npm exec -- argos uninstall --user claude",
+			"npx --yes @altvoratech/argos@latest setup --user", "npx -c 'argos connect --user pi'",
+			"node ./node_modules/@altvoratech/argos/bin/argos.js connect omp --user",
+		},
+		"ask guard-config": {
+			"echo x > .pi/extensions/argos.ts", "touch extension", "rm .pi/extensions/argos.ts",
+			"mv .pi/extensions saved", "rm -rf .pi",
+		},
+		"allow": {
+			"argos connect claude", "argos connect omp", "argos connect pi", "npm run argos -- connect pi",
+			"argos help uninstall", "argos uninstall --help", "argos uninstall --project -h",
+			"argos connect pi --help", "argos setup --user --help", "echo argos uninstall --user",
+			"touch .pi/extensions/other.ts", "cat .pi/extensions/argos.ts",
+		},
+	}.verify(t, c, Rules{})
+}
+
+func TestUserIntegrationTargets(t *testing.T) {
+	c := checkout(t)
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	must(t, err)
+	t.Setenv("HOME", home)
+	pi := filepath.Join(home, ".pi/agent/extensions/argos.ts")
+	must(t, os.MkdirAll(filepath.Dir(pi), 0o700))
+	must(t, os.Symlink(filepath.Join(c.Cwd, "local.ts"), pi))
+	table{
+		"deny self-defense": {
+			"rm ~/.pi/agent/extensions/argos.ts", "mv ~/.pi/agent/extensions saved", "touch local.ts",
+			"tee ~/.omp/agent/extensions/argos.ts", "echo x > ~/.claude/settings.json",
+			"rm ~/.config/argos/integrations.json", "rm -rf ~/.config/argos",
+		},
+	}.verify(t, c, Rules{Own: []string{
+		pi, filepath.Join(home, ".omp/agent/extensions/argos.ts"),
+		filepath.Join(home, ".claude/settings.json"), filepath.Join(home, ".config/argos"),
+	}})
 }
 
 func TestReadOnly(t *testing.T) {

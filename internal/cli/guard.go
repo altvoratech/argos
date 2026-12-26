@@ -25,13 +25,17 @@ func guardStore() (guard.Store, error) {
 
 // runGuard always answers. A failure asks the user instead of letting the action pass.
 func runGuard(flags *flag.FlagSet, args []string) error {
+	scope := flags.String("scope", "", "")
 	if err := flags.Parse(args); err != nil {
 		return err
+	}
+	if flags.NArg() != 0 || *scope != "" && *scope != "global" && *scope != "project" {
+		return errors.New("use: argos guard [--scope=global|project]")
 	}
 	if info, err := os.Stdin.Stat(); err != nil || info.Mode()&os.ModeCharDevice != 0 {
 		return errors.New("guard reads the event of an agent. To connect one: argos connect claude  or  argos connect omp")
 	}
-	var event guard.Event
+	event := guard.Event{Scope: *scope}
 	err := json.NewDecoder(os.Stdin).Decode(&event)
 	var answer guard.Answer
 	if err == nil {
@@ -46,7 +50,7 @@ func runGuard(flags *flag.FlagSet, args []string) error {
 		if event.Name != "" && event.Name != "PreToolUse" {
 			return err
 		}
-		answer = guard.Answer{Specific: &guard.Specific{Event: "PreToolUse", Decision: "ask", Reason: "Argos could not verify this action: " + err.Error()}}
+		answer = guard.Answer{Specific: &guard.Specific{Event: "PreToolUse", Decision: "ask", Reason: event.Label() + " could not verify this action: " + err.Error()}}
 	}
 	if answer.Specific == nil {
 		return nil
@@ -178,16 +182,20 @@ func runConnect(flags *flag.FlagSet, args []string) error {
 	if err != nil {
 		return err
 	}
-	if len(names) != 1 {
-		return errors.New("choose the agent: argos connect claude  or  argos connect omp")
+	if len(names) != 1 || guard.ConnectionFile(names[0], *user) == "" {
+		return errors.New("choose the agent: argos connect claude|omp|pi [--user]")
 	}
-	dir := ""
-	if !*user {
-		if dir, err = projectRoot(); err != nil {
-			return err
-		}
+	if *user {
+		return manageAgents(true, false, names)
 	}
-	file, err := guard.Connect(names[0], dir, *user)
+	dir, err := projectRoot()
+	if err != nil {
+		return err
+	}
+	if err := projectAgentCheck(dir, names[0]); err != nil {
+		return err
+	}
+	file, err := guard.Connect(names[0], dir)
 	var exists guard.ErrExists
 	if errors.As(err, &exists) {
 		return fmt.Errorf("%w. Add this to it:\n\n%s", err, exists.Content)

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 "use strict";
 // Runs the native binary that npm installed for this system.
-const { spawnSync } = require("node:child_process");
+const { spawn } = require("node:child_process");
 
 const target = `${process.platform}-${process.arch}`;
 let binary;
@@ -12,12 +12,20 @@ try {
     `argos: no binary installed for ${target}.\n` +
       "Reinstall without --omit=optional. If the system is not supported, build it with Go: https://github.com/altvoratech/argos#build-from-source",
   );
-  process.exit(1);
+  process.exit(3);
 }
-const result = spawnSync(binary, process.argv.slice(2), { stdio: "inherit" });
-if (result.error) {
-  console.error(`argos: ${result.error.message}`);
-  process.exit(1);
-}
-if (result.signal) process.kill(process.pid, result.signal);
-process.exit(result.status ?? 1);
+
+// A supervisor may signal only this process. Let watch release its lock first.
+const child = spawn(binary, process.argv.slice(2), { stdio: "inherit" });
+const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
+const forward = (signal) => child.kill(signal);
+for (const signal of signals) process.on(signal, forward);
+child.on("error", (error) => {
+  console.error(`argos: cannot run the ${target} binary (${error.code})`);
+  process.exitCode = 3;
+});
+child.on("exit", (code, signal) => {
+  for (const name of signals) process.off(name, forward);
+  if (signal) process.kill(process.pid, signal);
+  else process.exitCode = code;
+});

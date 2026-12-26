@@ -17,6 +17,17 @@ import (
 	"github.com/altvoratech/argos/internal/repo"
 )
 
+// RestrictedRoot returns the name that would violate the root rule if
+// introduced by a project integration. Never grant exceptions during setup.
+func RestrictedRoot(allowed []string, file string) string {
+	if len(allowed) != 0 {
+		if found := root(allowed, nil, []string{file}); len(found) != 0 {
+			return found[0].File
+		}
+	}
+	return ""
+}
+
 // root looks at new names in the first level of the repository.
 func root(allowed, before, after []string) []Finding {
 	folders := slices.ContainsFunc(allowed, func(p string) bool { return strings.HasSuffix(p, "/") })

@@ -3,12 +3,13 @@ on:
   push:
     branches: ['**']
   pull_request:
+  workflow_call:
 permissions:
   contents: read
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:17-alpine
@@ -20,18 +21,30 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: go.mod
+          go-version: '1.26.x'
+          check-latest: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: go mod download && go mod verify
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      - run: npm install --global --ignore-scripts @altvoratech/souei@0.1.1
       # The hooks of a clone can be skipped, and these cannot.
       - name: Argos verifies Argos
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          git cat-file -e "$BASE^{commit}" 2>/dev/null || BASE=$(git merge-base origin/main HEAD)
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            # A new tag has no "before"; merging with main would give HEAD itself.
+            BASE=$(git rev-parse HEAD^)
+          elif ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            BASE=$(git merge-base origin/main HEAD)
+          fi
           go run ./cmd/argos verify --all secrets links
           go run ./cmd/argos verify --range "$BASE..HEAD"
-      - run: npm install --global @altvoratech/souei@0.1.1
       - run: sh scripts/check.sh .
         env:
           ARGOS_TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/postgres?sslmode=disable
@@ -42,7 +55,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: go.mod
+          go-version: '1.26.x'
+          check-latest: true
       - run: go vet ./...
       - run: go test ./...
   package:

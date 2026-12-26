@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  <strong>Vigia enquanto você dorme e pergunta antes que o agente aja</strong><br>
-  Vigia o seu projeto e a sua máquina, confere o que entra no repositório e responde aos agentes de programação.
+  <strong>Regras do projeto para o Git e os agentes de programação</strong><br>
+  Você escolhe as regras. O Argos confere commits, pushes e ações dos agentes conectados.
 </p>
 
 <p align="center"><a href="README.md">English</a> · <strong>Português</strong></p>
@@ -18,31 +18,11 @@
   <a href="CHANGELOG.md">Mudanças</a>
 </p>
 
-O **Argos** é um binário só, com um arquivo de regras, o `argos.toml`. Vigia disco, serviços, Postgres e filas de jobs, acha segredos e regras quebradas antes do commit ou do push, e diz não ao agente quando você disse não.
+O **Argos** confere mudanças antes que entrem no Git e ações antes que um agente conectado as execute. Conecte o agente uma vez para sua conta ou apenas em um repositório. As proteções básicas dos agentes funcionam sem configuração. Cada projeto pode acrescentar regras no `argos.toml`.
 
-```text
-$ argos check
-✓ ok        disk/root      / is 60% full, 96 GB free
-✓ ok        http/api       answered in 42ms
-! warning   postgres/main  2 transactions left open for more than 1m
-✗ critical  jobs/queue     import failed 3 times in a row
-```
+## O que ele confere
 
-## O que ele faz
-
-- **Disco:** percebe a velocidade com que o espaço acaba, não só quanto resta, e diz quem está gravando.
-- **Serviços:** confere se um endereço responde, com novas tentativas para que uma requisição perdida não vire queda.
-- **Postgres:** conexões em uso, transações esquecidas, consultas lentas, espera por lock e tamanho.
-- **Filas em tabela:** jobs travados e falhas seguidas, com a tabela e as colunas que você escolher.
-- **Memória:** registra cada problema como um episódio. Na próxima vez, o aviso conta como terminou antes:
-
-```text
-! app: WARNING disk/root: / will be full in 3m2s: losing 170 MB/s, 31 GB free.
-  Writing now: systemd-coredump (1.4 GB). systemd-coredump did this 2 times before:
-  it took up to 32 GB and gave back 100%. That does not fit in this disk now
-```
-
-- **Repositório:** acha segredos e regras quebradas antes do commit ou do push, lendo o conteúdo do Git:
+**Git:** no commit, o Argos lê o conteúdo do stage. No push, confere cada commit que vai sair. Mostra a regra e o arquivo sem revelar segredos.
 
 ```text
 $ argos verify
@@ -52,26 +32,43 @@ $ argos verify
     changed without theme.generated.css. Run: npm run tokens
 ```
 
-- **Agentes:** depois de ligados, consultam o Argos antes de cada ação. Ele recusa mudanças depois de um "não execute mudanças" e a leitura de segredos, e pergunta a você antes de comandos destrutivos. Depois, outro modelo pode julgar o trabalho, com citações que o Argos confere:
+**Agentes conectados:** o Argos permite edições de rotina, recusa a leitura de segredos e pede sua aprovação antes de ações destrutivas. Se você disser “não altere nada”, ele recusa edições até a sua próxima mensagem.
 
 ```text
-Argos (create/services): New files here need the permission of the user. Reuse a service that exists.
+Argos #1 · main agent · write
+Argos [global] (create/services): New files here need the permission of the user. Reuse a service that exists. [src/services/api.ts]
+Session: create/services in src/services/ only (no subfolders).
 Allow this action?
   ❯ No
     Yes, only this time
+    Yes, for this session
 ```
 
-O Argos não encerra programas, não reinicia serviços, não altera bancos nem edita seus arquivos. Só pode recusar um commit, um push e uma ação de um agente que você ligou a ele. Quando não consegue medir algo, diz `unknown`, nunca `ok`.
+Nesse exemplo, `[global]` indica que o hook da sua conta aplicou uma **regra do projeto**. Um hook instalado só neste repositório mostra `[project]`. Veja [como identificar o hook ativo](docs/usage.md#identifying-the-active-hook), atualizar versões antigas e resolver duplicidades.
+
+Uma aprovação única não autoriza a próxima ação. A [aprovação por sessão no OMP](docs/usage.md#approval-in-oh-my-pi) vale só para a regra de criação e a pasta exibidas. O Argos não é uma sandbox: não vê comandos executados fora dos agentes conectados e dos hooks do Git. O `verify` nunca edita arquivos nem os adiciona ao stage.
 
 ## Instalação
 
-Como dependência de desenvolvimento do projeto:
+Para testar mudanças ainda não publicadas, [compile o código](#compilar-do-código). Para uma versão publicada, instale a CLI pelo npm. **Instalar a CLI não conecta agentes nem altera os hooks do Git.**
+
+```sh
+npm install --global @altvoratech/argos
+argos doctor --user
+```
+
+Para proteger vários projetos, rode `argos setup --user` no seu terminal. Escolha Claude Code, Oh My Pi ou Pi, revise os arquivos e confirme. Enter pula cada opção. Reinicie os agentes escolhidos. Se preferir conectar o agente em um único repositório, use `argos setup agents` nele.
+
+Para equipes ou CI, você também pode fixar a versão do Argos como **dependência de desenvolvimento**. Versione `package.json` e `package-lock.json` para que todos usem a mesma versão. Não é preciso instalar o Argos globalmente nem ter Go.
 
 ```sh
 npm install --save-dev @altvoratech/argos
+./node_modules/.bin/argos --version
 ```
 
-O npm baixa só o binário do seu sistema: Linux ou macOS, em x64 ou arm64.
+Requer Node.js 18+ no Linux ou macOS (x64 ou arm64). O npm seleciona o binário nativo. Mantenha as dependências opcionais habilitadas. As verificações do repositório precisam do Git 2.35+.
+
+Para experimentar a CLI uma vez: `npx @altvoratech/argos --version`. O pacote npm `argos`, sem o escopo, é de outro projeto. Antes de remover a CLI, desconecte as [integrações de agentes](docs/usage.md#agent-integrations) e os hooks do Git.
 
 ### Compilar do código
 
@@ -85,46 +82,31 @@ sh scripts/check.sh .
 go build -o "$HOME/.local/bin/argos" ./cmd/argos
 ```
 
-Os hooks fazem o Argos conferir todo commit que você envia. O [TESTING.md](TESTING.md), em inglês, explica cada checagem.
+O passo `git config` ativa as verificações do Git apenas neste repositório. Ele não afeta seus outros projetos. Confira se `$HOME/.local/bin` está no `PATH`. O [TESTING.md](TESTING.md), em inglês, explica cada checagem.
 
 ## Primeiros passos
 
-Na raiz do projeto:
+Para regras específicas do projeto, rode na raiz do Git. Se a instalação for local pelo npm, substitua `argos` por `./node_modules/.bin/argos`.
 
 ```sh
 argos init     # cria o argos.toml
-argos check    # mede tudo uma vez
+argos doctor   # confere a instalação e a configuração
 argos verify   # confere o que está no stage
 ```
+
+Veja exemplos de scripts, hooks, CI e soluções de problemas no [guia de uso](docs/usage.md).
+
+O [Souei](https://github.com/altvoratech/souei) é opcional. Para conferir as importações, use `argos init --souei` no lugar de `argos init` ou defina `structure = true` em `[verify]` num projeto existente. Instale o Souei separadamente.
+
+A [configuração guiada](docs/usage.md#argos-setup) permite escolher skills, Souei e conexões de agentes. `argos setup hooks` propõe verificações do Git para commits e pushes. `argos setup ci` propõe um fluxo do GitHub Actions para projetos npm. Revise as alterações antes de salvar. `argos update` atualiza apenas o guia gerado.
 
 Escolha no `argos.toml` o que proteger:
 
 ```toml
 version = 1
 
-[notify]
-webhook_env = "ARGOS_WEBHOOK"
-format = "discord"
-
-[[disk]]
-name = "root"
-path = "/"
-
-[[http]]
-name = "api"
-url = "https://api.example.com/health"
-
-[[postgres]]
-name = "main"
-url_env = "DATABASE_URL"
-
-[[jobs]]
-name = "queue"
-url_env = "DATABASE_URL"
-table = "job_runs"
-kind = "kind"
-
 [verify]
+links = true
 
 [[verify.forbid]]
 name = "no-debugger"
@@ -138,21 +120,22 @@ run = "npm test"
 on = ["push"]
 ```
 
-Endereços com senha ficam em variáveis de ambiente. O arquivo pode ir para o Git.
+Versione as regras com o projeto. Para aplicá-las automaticamente, configure os [hooks do Git](docs/usage.md#git-hooks) e a CI.
 
 ## Onde usar
 
 | Onde | Comando |
 |---|---|
-| Terminal, scripts e CI | `argos check` sai com 0 ok, 1 aviso, 2 crítico, 3 desconhecido |
-| Hooks do Git e CI | `argos verify` barra commit ou push com segredos ou regras quebradas |
-| Terminal e agentes | `argos impact` mostra quais páginas e áreas uma mudança atinge |
-| Antes de um agente agir | `argos connect claude` ou `argos connect omp` faz ele perguntar primeiro |
-| Depois de uma sessão com um agente | `argos judge` diz o que foi feito sem a sua autorização, `argos requests` lista o que você pediu, e `argos context` mede a janela dele |
-| Cron | `argos check --notify` avisa uma vez por problema |
-| Sua máquina ou um servidor | `argos watch` vigia sem parar e pega em segundos um disco enchendo |
+| Hooks do Git e CI | `argos verify` confere commits e pushes pelas regras do projeto |
+| Terminal e agentes | `argos impact` mostra páginas e áreas afetadas com o Souei |
+| Antes de um agente agir | `argos setup agents` para um projeto, `argos setup --user` para todos os projetos |
+| Depois de mudar as regras | `argos update` atualiza o guia opcional do projeto |
 
-`argos help <comando>` mostra as opções. O [guia de uso](docs/usage.md), em inglês, traz todas as configurações, o serviço do systemd e os limites de cada checagem.
+`argos help <comando>` mostra as opções.
+
+## Implementações futuras
+
+A prioridade é [validar a proteção do projeto](docs/roadmap.md#current-focus-protecting-a-project) antes de ampliar o monitoramento de infraestrutura, as notificações e a análise de sessões de IA. Os comandos existentes continuam disponíveis no [guia de uso](docs/usage.md).
 
 ## Licença
 

@@ -2,13 +2,15 @@
 
 [← Argos](../README.md)
 
-Sensors measure, episodes remember and notifications deliver. Each directory in `internal` is a Go package with one responsibility.
+Argos checks two things independently: changes read from Git and actions proposed by connected agents. Both use the project's rules. Neither requires a running monitor. Each directory in `internal` is a Go package with one responsibility.
 
 | Folder | Responsibility |
 |---|---|
 | `cmd/argos` | Entry point and exit code |
 | `internal/cli` | Reads the commands and connects the packages |
 | `internal/config` | `argos.toml`: strict reading, defaults and limits |
+| `internal/setup` | Plans changes within one project or user home and checks that the preview is still current before writing |
+| `internal/skills` | Discovers project skills and generates the optional Argos guide |
 | `internal/check` | What a sensor returns: level, message, metrics |
 | `internal/probe` | The sensors: disk, HTTP, Postgres and jobs |
 | `internal/writers` | Who is writing to a disk, on Linux |
@@ -24,7 +26,7 @@ Sensors measure, episodes remember and notifications deliver. Each directory in 
 | `internal/glob` | File patterns |
 | `npm` | npm packages |
 
-The parts share only the configuration: `verify` knows nothing about sensors or episodes, and `guard` knows nothing about either.
+The optional monitoring commands use a separate path:
 
 ```mermaid
 flowchart LR
@@ -64,10 +66,18 @@ Souei does not say which imports only bring types. `internal/souei` pairs the de
 
 ## Before an agent acts
 
-`argos guard` runs once per action and keeps nothing in memory. It speaks the format of the hooks of Claude Code, and `internal/guard/omp.ts` translates it for Oh My Pi. `internal/policy` walks the syntax tree of the command, follows `cd`, subshells, here-documents and script files, and never runs any of it. Programs in other languages are only searched for calls that write or delete, so a doubt there asks instead of refusing.
+`argos guard` runs once per action and keeps nothing in memory. It speaks the format of Claude Code hooks. `internal/guard/omp.ts` and `internal/guard/pi.ts` translate events for Oh My Pi and Pi. Their execution and session events differ. Built-in checks do not require project configuration. `internal/policy` walks the syntax tree of the command, follows `cd`, subshells, here-documents and script files, and never runs any of it. Programs in other languages are only searched for calls that write or delete, so a doubt there asks instead of refusing.
 
-Permissions and orders are in `.guard`, in the state folder, shared by all projects. The policy refuses to write there. A failure of `argos guard` asks or refuses, and never lets the action pass.
+Time-limited permissions and orders are in `.guard`, in the state folder, shared by all projects. The policy refuses to write there. A failure of `argos guard` asks or refuses, and never lets the action pass.
+
+OMP keeps pending decisions and session approvals in the extension, never in `.guard`. Duplicate notifications must match the call ID, actor and input. OMP and Pi each share a pending decision across extension scopes only for the same live event. A launcher supplies its scope separately from the event. The scope labels the answer but never changes policy selection. Only a single project file creation can receive a reusable scope from the guard. The next write must independently pass all other checks and return the same rule and directory scope.
+
+`internal/skills` generates the project guide and resolves local skill documents. With skill requirements enabled, the policy collects prerequisites across all explicit file targets of one tool call. A successful post-tool result must match the current document; line endings and a final newline may differ. Session state records a document digest, read time, use count and compaction status, keyed by project, agent identity and skill. It does not retain the document or a history of actions. Concurrent hooks serialize updates, and session end removes the evidence. A hook is not a sandbox or proof that the model understood the instructions.
 
 ## Distribution
 
-Argos needs no C compiler, so one machine builds every system. `npm/build.sh` builds the binaries, `npm/pack.mjs` builds one package per system plus the main one, and `npm/smoke.mjs` installs them in an empty project. The tag `v*` publishes.
+`npm/build.sh` cross-compiles without cgo. `npm/pack.mjs` builds a package per platform and a launcher with exact optional dependencies. npm selects the native binary without an installation script. The launcher passes through input, output, signals and exit codes. A launch failure is unknown (3), not a warning.
+
+Project agent hooks resolve the scoped launcher relative to the checkout, so they survive `npm ci` and work across platforms. Global hooks use the absolute executable instead. Neither invokes npx.
+
+`npm/smoke.mjs` installs only the main package from a loopback registry serving the tarballs. The release workflow uses the tested artifacts, publishes the platform packages first, then checks a clean installation from npm. See [Testing](../TESTING.md).

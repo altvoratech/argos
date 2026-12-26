@@ -1,8 +1,8 @@
 {
   "name": "@altvoratech/argos",
   "version": "0.1.0",
-  "description": "Watches the disk, services, databases and job queues of a project, and checks commits for secrets and broken rules.",
-  "keywords": ["monitoring", "watchdog", "disk", "postgres", "healthcheck", "job-queue", "alerts", "secrets", "git-hooks", "cli"],
+  "description": "Check commits and pushes for secrets and project rule violations. Ask for approval before connected coding agents take risky actions.",
+  "keywords": ["git-hooks", "repository-policy", "secret-scanning", "pre-push", "ci", "ai-agents", "coding-agents", "claude-code", "oh-my-pi", "developer-tools", "cli"],
   "license": "MIT",
   "homepage": "https://github.com/altvoratech/argos#readme",
   "bugs": "https://github.com/altvoratech/argos/issues",
@@ -10,6 +10,7 @@
   "bin": { "argos": "bin/argos.js" },
   "files": ["bin"],
   "os": ["linux", "darwin"],
+  "cpu": ["x64", "arm64"],
   "engines": { "node": ">=18" },
   "publishConfig": { "access": "public" }
 }

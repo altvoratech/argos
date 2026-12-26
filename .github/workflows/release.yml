@@ -5,38 +5,65 @@ on:
     tags: ['v*']
 permissions:
   contents: read
+# Different versions also share the public latest tag.
+concurrency:
+  group: npm-release
+  cancel-in-progress: false
 jobs:
-  package:
-    uses: ./.github/workflows/package.yml
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the public repository, tag, version and commit
+        env:
+          VISIBILITY: ${{ github.event.repository.visibility }}
+        run: |
+          test "$VISIBILITY" = public && test "$GITHUB_REPOSITORY" = altvoratech/argos || {
+            echo "npm provenance requires the public altvoratech/argos repository"; exit 1;
+          }
+          version=$(jq -er '.version' npm/argos/package.json)
+          test "$GITHUB_REF" = "refs/tags/v$version" || { echo "Expected tag v$version"; exit 1; }
+          test "$(git rev-parse "$GITHUB_REF^{commit}")" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "Tag must be on main"; exit 1; }
+  ci:
+    needs: validate
+    uses: ./.github/workflows/ci.yml
   publish:
-    needs: package
+    needs: ci
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # Holds the npm credentials. Require approval in the repository settings.
+    # Require owner review here and restrict each npm trusted publisher to this environment.
     environment: npm
     permissions:
       contents: read
-      id-token: write # Provenance: links each package to this commit and workflow.
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: npm
           path: dist
-      - name: Publish
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          version=$(node -p 'require("./npm/argos/package.json").version')
-          test "$GITHUB_REF_NAME" = "v$version" || { echo "tag $GITHUB_REF_NAME does not match version $version"; exit 1; }
-          # The main package goes last, when everything it depends on already exists.
-          for file in $(ls dist/*.tgz | grep -v "altvoratech-argos-$version.tgz") "dist/altvoratech-argos-$version.tgz"; do
-            # Lets a release that stopped halfway run again.
-            id=$(tar -xzOf "$file" package/package.json | jq -r '.name + "@" + .version')
-            if npm view "$id" version >/dev/null 2>&1; then echo "$id already published"; continue; fi
-            npm publish "./$file" --provenance --access public
-          done
+      - run: node npm/release.mjs dist --publish
+  smoke:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: node npm/smoke.mjs --published linux-x64

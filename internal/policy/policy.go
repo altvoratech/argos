@@ -34,6 +34,8 @@ type Project struct {
 	Create []Create
 	// AllowScripts does not ask about code whose effects cannot be seen.
 	AllowScripts bool
+	// SkillCheck checks a slash-separated project path for a read or write.
+	SkillCheck func(rel string, action string) []Finding
 }
 
 // Create protects folders in which new files need the permission of the user.
@@ -82,6 +84,7 @@ type inspection struct {
 	Call
 	rules      Rules
 	project    string
+	projects   map[string]*Project
 	found      []Finding
 	gitPublish bool
 	// A script file read for inspection: its name, the depth of its own statements and the line
@@ -100,6 +103,9 @@ func Evaluate(ctx context.Context, call Call, rules Rules) []Finding {
 	if !filepath.IsAbs(call.Cwd) || call.Tool == "" {
 		i.unknown("unverified")
 		return i.found
+	}
+	if rules.Project != nil {
+		i.projects = make(map[string]*Project)
 	}
 	if err := i.inspect(); err != nil || ctx.Err() != nil {
 		i.unknown("unverified")
@@ -126,7 +132,7 @@ var readers = []string{
 
 func (i *inspection) inspect() error {
 	for _, path := range i.Reads {
-		i.read(path)
+		i.named(i.Cwd, selector.ReplaceAllString(path, ""), "read")
 	}
 	for _, path := range i.Writes {
 		if err := i.write(i.Cwd, path); err != nil {
@@ -184,22 +190,68 @@ func (i *inspection) settings(root string) *Project {
 	if root == "" || i.rules.Project == nil {
 		return nil
 	}
+	if project, ok := i.projects[root]; ok {
+		return project
+	}
 	project, err := i.rules.Project(root)
 	if err != nil {
 		i.add(Ask, "configuration", "The rules of this project could not be read.", err.Error(), root)
 	}
+	i.projects[root] = project
 	return project
 }
 
-// read keeps secrets away from the model, by name.
-func (i *inspection) read(path string) {
-	path = selector.ReplaceAllString(path, "")
-	if secretPath(path) {
-		i.add(Deny, "secret", "This file holds secrets, and what is read goes to the model.", path, path)
+// named checks an explicit input or a change that does not create a file.
+func (i *inspection) named(cwd, name, action string) {
+	if action == "read" && secretPath(name) {
+		i.add(Deny, "secret", "This file holds secrets, and what is read goes to the model.", name, name)
 		return
 	}
-	if real, err := canonical(i.Cwd, path); err == nil && secretPath(real) {
-		i.add(Deny, "secret", "This file holds secrets, and what is read goes to the model.", path, real)
+	if name == "" || strings.Contains(name, "://") {
+		return
+	}
+	path, err := canonical(cwd, name)
+	if action == "read" && err == nil && secretPath(path) {
+		i.add(Deny, "secret", "This file holds secrets, and what is read goes to the model.", name, path)
+		return
+	}
+	if err != nil || i.rules.Project == nil {
+		return
+	}
+	if root, err := gitRoot(path); err == nil {
+		i.skills(cwd, name, path, root, action)
+	}
+}
+
+// Check both names: a link can hide a protected target, or a tool can replace
+// the link itself. A deletion supplies the directory entry, not its referent.
+func (i *inspection) skills(cwd, name, path, root, action string) {
+	if i.rules.Project == nil {
+		return
+	}
+	check := func(root, path string) {
+		p := i.settings(root)
+		if p == nil || p.SkillCheck == nil {
+			return
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return
+		}
+		for _, f := range p.SkillCheck(filepath.ToSlash(rel), action) {
+			i.add(f.Outcome, f.Rule, f.Reason, f.Detail, path)
+		}
+	}
+	check(root, path)
+	if !filepath.IsAbs(name) {
+		name = filepath.Join(cwd, name)
+	} else {
+		name = filepath.Clean(name)
+	}
+	if name != path {
+		if root, err := gitRoot(filepath.Dir(name)); err == nil {
+			check(root, name)
+		}
 	}
 }
 
@@ -255,8 +307,7 @@ func (i *inspection) create(path, root string) error {
 	for _, r := range project.Create {
 		if !r.Allowed && r.Files.Match(filepath.ToSlash(rel)) {
 			reason := "New files here need the permission of the user. " + r.Message
-			i.add(Ask, "create/"+r.Name, strings.TrimSpace(reason)+
-				" To allow it for a while, the user runs in another terminal: argos allow create/"+r.Name, rel, path)
+			i.add(Ask, "create/"+r.Name, strings.TrimSpace(reason), rel, path)
 		}
 	}
 	return nil

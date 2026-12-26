@@ -34,6 +34,6 @@ message = "Every command and option is in the usage guide."
 
 [[verify.together]]
 name = "testing"
-when = ["scripts/**", ".githooks/**", ".github/workflows/ci.yml", ".github/workflows/package.yml", "npm/smoke.mjs", "argos.toml"]
+when = ["scripts/**", ".githooks/**", ".github/workflows/**", "npm/*.mjs", "npm/build.sh", "npm/targets.json", "argos.toml"]
 require = ["TESTING.md"]
 message = "It explains what each check does."

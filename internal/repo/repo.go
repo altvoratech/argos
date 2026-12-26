@@ -155,8 +155,14 @@ func (g Git) Push(ctx context.Context, input io.Reader) ([]Change, []Span, error
 // Range reads the commits of "base..tip".
 func (g Git) Range(ctx context.Context, revs string) ([]Change, Span, error) {
 	base, tip, ok := strings.Cut(revs, "..")
-	if !ok || base == "" || tip == "" || strings.HasPrefix(tip, ".") || strings.HasPrefix(base, "-") {
+	if !ok || base == "" || tip == "" || strings.HasPrefix(tip, ".") || strings.HasPrefix(tip, "-") || strings.HasPrefix(base, "-") {
 		return nil, Span{}, fmt.Errorf("invalid range %q: use base..tip", revs)
+	}
+	// Git announces a first push with a null object ID. There is no base
+	// tree and the root commit is part of the range.
+	if (len(base) == 40 || len(base) == 64) && strings.Trim(base, "0") == "" {
+		changes, err := g.commits(ctx, map[string]bool{}, tip)
+		return changes, Span{Tip: tip}, err
 	}
 	changes, err := g.commits(ctx, map[string]bool{}, base+".."+tip)
 	if err != nil {

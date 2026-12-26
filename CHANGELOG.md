@@ -4,10 +4,20 @@ Changes that affect people who use Argos. The format follows [Keep a Changelog](
 
 ## [Unreleased]
 
-First version, not published on npm yet.
+First version (0.1.0), pending npm publication.
 
 ### Added
 
+- `argos setup --user` detects Claude Code, Oh My Pi and Pi and offers to connect or refresh selected agents across projects. No agent is connected by installation. `argos doctor --user` needs no project configuration. `argos uninstall --user` and `argos uninstall --project` preview removal of matching connections without uninstalling the CLI.
+- Pi supports one-time approvals in the terminal and project skill checks. Project setup skips agents already connected for the user.
+
+- `argos setup hooks` proposes Git checks for commit messages and outgoing commits. `argos setup ci` generates a GitHub Actions workflow for locked npm projects. Neither replaces custom files. `verify --range` accepts a full all-zero base for the first push.
+- `argos doctor` reports active Git hook files and warns about duplicate agent connections. Setup and doctor flag generated files that conflict with `verify.root` without changing it.
+
+- `argos setup` previews and confirms project skills, Souei checks and agent connections. Run one section at a time with `setup skills`, `setup souei` or `setup agents`. New projects can use `argos init --setup` or automate source-file checks with `argos init --skill --guard-skills`.
+- `argos init --skill` and `argos skill` generate, preview, check and update a project guide without overwriting hand edits. `argos skill list` discovers local skills.
+- `argos update` refreshes only the existing generated project guide, which describes your rules without assigning work. `argos help skill <action>` explains each action.
+- Optional `[guard.skills]` rules ask you about each action without a current read. Set `on_missing = "deny"` for strict refusal. Reads expire by time, use count, document changes or context compaction. `argos doctor` reports missing skills. Update older agent hooks before enabling these rules.
 - `argos check` measures disks, HTTP services, Postgres databases and job tables once, as text or JSON, with exit codes for scripts.
 - `argos watch` keeps measuring. It projects when a disk will be full and, on Linux, names who is writing.
 - `argos episodes` lists past problems. For disks, it shows how much space each one took and gave back, and later alerts from the same program bring that memory.
@@ -16,10 +26,29 @@ First version, not published on npm yet.
 - `argos verify` knows the structure of the project through [Souei](https://github.com/altvoratech/souei): new cycles, unused files, broken imports, forbidden dependencies with their path, files in the wrong folder and CSS variables that one theme lacks. It only reports what a change made worse; `--all` reviews everything.
 - `argos impact` shows which pages and areas a change touches.
 - `argos verify` also knows the files of the project: what the root may have, documents that must exist, broken links in Markdown and keys that one translation lacks.
-- `argos connect` makes Claude Code or Oh My Pi ask Argos before each action. It refuses changes after "do not change anything", secrets, `sudo` and skipped hooks, and asks before destructive commands, writing outside of the project and new files in protected folders. `argos allow` and `argos readonly` are for the user only.
+- `argos connect` connects Claude Code, Oh My Pi or Pi. `argos help connect` explains how to use OMP without project npm dependencies. Argos refuses changes after "do not change anything", reads of secrets, `sudo` and skipped hooks. It asks before destructive commands, writes outside the project and new files in protected folders. `argos allow` and `argos readonly` are for the user only.
 - `argos judge` asks another model whether an agent did what you asked, and discards accusations that the session does not confirm.
 - `argos context` measures what filled the context window of a coding agent, what it cost and what was read again after each compaction.
 - `argos requests` lists what you asked every agent in a project and points out unanswered questions and changes made after "do not change". A damaged line of a session is counted and does not hide the others.
 - The Postgres check finds the limit of the server, of the user or of the database that is closest to running out.
-- `argos init` and `argos validate`.
-- npm package `@altvoratech/argos`, with binaries for Linux and macOS.
+- `argos init` and `argos validate`. Use `argos init --souei` to opt into structure checks. Souei is not installed or enabled by default.
+- `argos doctor` checks the installation and project requirements without writing files or contacting services.
+- `@altvoratech/argos` installs as a development dependency or globally on Linux and macOS (x64 and arm64). Project agent hooks use the installed launcher without a global Argos. A missing binary exits with 3.
+
+### Changed
+
+- Denials and approval requests identify the hook as `Argos [global]` or `Argos [project]`. Refresh user hooks with `argos setup --user`, then review project hooks with `argos setup agents` and restart the agent. When both exist, project setup offers to remove the duplicate without changing project rules. Updated Pi and OMP extensions share one decision for the same live tool event.
+- `argos connect <agent> --user` now previews and asks before changing settings. Agent actions cannot manage user connections or uninstall hooks.
+
+- OMP approval prompts distinguish separate actions and share one decision for duplicate notifications of the same pending call. The main agent can request session approval for one file creation rule in one folder. Run `argos setup agents` with the same installation to update the previous unedited project extension, then restart OMP.
+
+- `argos help`, project initialization and the npm package now introduce Git checks and agent permissions first. Monitoring and session analysis commands remain available. Existing configurations are unchanged.
+
+### Fixed
+
+- Printing a literal example or searching for a pattern no longer counts as opening a sensitive file. Input redirections are still checked. Connected agents must request approval to change GitHub Actions workflows.
+- A broken local Souei installation no longer silently falls back to `PATH`. Direct OMP and Pi extensions are treated as entry points for orphan checks, without excluding their imports.
+
+- `verify` and `impact` accept both the new `souei.json` and the earlier `project-map.json` reports. CSS checks reuse styles from a unified scan.
+- `--config argos.toml` uses the same default project name and state directory as discovering the file automatically.
+- Updated the compression and text libraries used by the native binaries to address security advisories reported by `govulncheck`.

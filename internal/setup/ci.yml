@@ -1,0 +1,46 @@
+name: Argos
+on:
+  pull_request:
+  push:
+    branches: ['**']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.event_name == 'pull_request' || !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --include=dev --include=optional
+      - name: Verify every commit
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          CREATED: ${{ github.event.created }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$BASE" =~ ^[0-9a-f]{40}$ ]]; then
+            echo 'Missing or invalid comparison base.' >&2
+            exit 1
+          fi
+          zero=0000000000000000000000000000000000000000
+          if [[ "$BASE" == "$zero" ]]; then
+            if [[ "$GITHUB_EVENT_NAME" != push || "$CREATED" != true || -z "$DEFAULT_BRANCH" ]]; then
+              echo 'No comparison base for this event.' >&2
+              exit 1
+            fi
+            if [[ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
+              BASE=$(git rev-parse --verify "refs/remotes/origin/$DEFAULT_BRANCH^{commit}")
+            fi
+          fi
+          ./node_modules/@altvoratech/argos/bin/argos.js verify --range "$BASE..HEAD"

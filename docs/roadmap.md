@@ -2,20 +2,33 @@
 
 [← Argos](../README.md)
 
-Version 0.1 observes, warns, verifies commits and answers agents before they act. The next steps depend on what its episodes show.
+## Current focus: protecting a project
 
-## Next
+Argos checks what enters Git and what a connected coding agent is about to do. The user defines the rules and grants permission. Before adding capabilities, validate both sides of each rule: catch the violation and let the legitimate change through.
 
-- **State in Postgres**, for cron in containers without a volume.
-- **Jobs that wait too long** to start, not only those that run too long.
-- **Expired leases** in job tables, a surer sign of a dead worker than the duration.
-- **Database behind the code**, read from the readiness address of the service.
-- **More rules for `verify`:** versioned files that depend on ignored ones.
-- **A sandbox of the system** under the guard, for what reading a command cannot see.
-- **More agents** for `argos connect`: Pi, Ciel and Codex.
-- **A Prometheus or custom SQL check**, for what is specific to a project.
+### What to prove in real projects
 
-## Acting, only with permission
+Use this repository and an npm project installed from its lockfile. Record the expected and actual decisions, missed violations, unnecessary blocks and repeated prompts. These are acceptance criteria, not a report of tests already passed.
+
+| Area | Evidence needed |
+|---|---|
+| Installation and setup | Installing the CLI alone changes no agent settings. Test user-wide connections with a native binary or global npm installation, then a project-only connection with a locked dev dependency. Declining the final preview leaves files untouched. Check generated paths against `verify.root` without widening the rules automatically. |
+| Git and CI | Check the staged content even when the working copy differs. Catch a secret in an earlier outgoing commit even if removed later. Accept the corresponding clean change. Report an unreadable target rather than passing it. |
+| Connected agents | Exercise ordinary edits, read-only instructions, protected files and destructive actions in Claude Code, Oh My Pi and Pi. Check the scope on an actual decision, not just the installed files. After consolidating duplicate hooks, the global hook must still apply each checkout's rules. One action should produce at most one Argos prompt. A one-time approval must not cover a later action. Refuse when approval is required but nobody can answer. |
+| Project skills | Verify that only a complete, current read satisfies an enabled rule. A guide cannot authorize an action. Updating it must preserve user edits and project policy. |
+| Optional Souei checks | Verify a project without Souei, then opt in and check a broken import, its impact and the corrected change. A missing required scanner must not look like a successful check. |
+
+See [Testing](../TESTING.md) for procedures. After field tests, decide whether skill checks need a local history beyond the session and whether `verify` should flag tracked files that depend on ignored ones.
+
+## Future implementations
+
+Existing commands remain available. Expansion of the following areas is deferred until the project checks above are validated.
+
+- **Infrastructure monitoring:** disk and writer tracking, HTTP, Postgres, queues, episodes and notifications. Ideas include Postgres state for containers, waiting jobs, expired leases, schema readiness, Prometheus and custom SQL.
+- **Session analysis and AI review:** context and cost analysis, request history, model-based review of skill use, suggested rules and model comparisons. A model cannot grant permissions.
+- **Additional integrations:** support for more agents (Ciel and Codex), a system sandbox for effects that command inspection cannot see.
+
+### Acting, only with permission
 
 Two questions decide what Argos may do, and only the first can be learned:
 

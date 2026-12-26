@@ -2,11 +2,14 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/altvoratech/argos/internal/souei"
 )
 
 const structureRules = `
@@ -27,21 +30,31 @@ name = "themes"
 file = "app/theme.css"
 selectors = [":root", ".dark"]
 except = ["--radius"]
-[[area]]
-name = "database"
-files = ["db.ts"]
 `
 
-func needsSouei(t *testing.T) {
+func soueiRepo(t *testing.T, rules string) gitRepo {
 	t.Helper()
-	if _, err := exec.LookPath("souei"); err != nil {
+	// Resolve from the checkout before moving into the disposable project.
+	program, err := souei.Find("../..")
+	if errors.Is(err, souei.ErrMissing) {
 		t.Skip("souei is not installed")
 	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newRepo(t, rules)
+	r.write(".gitignore", "node_modules/\n")
+	if err := os.MkdirAll("node_modules/.bin", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(program, "node_modules/.bin/souei"); err != nil {
+		t.Fatal(err)
+	}
+	return r
 }
 
 func TestVerifyStructure(t *testing.T) {
-	needsSouei(t)
-	r := newRepo(t, structureRules)
+	r := soueiRepo(t, structureRules)
 	page := "app/[locale]/(public)/page.tsx"
 	r.write("db.ts", "export const db = 1;\n")
 	r.write("admin/panel.ts", "import { db } from '../db';\nexport const panel = db; export type Panel = number;\n")
@@ -58,6 +71,14 @@ func TestVerifyStructure(t *testing.T) {
 	r.write("app/(admin)/page.tsx", "export default function P() { return null }\n")
 	r.expect(r.broken(), "place/routes app/(admin)/page.tsx")
 	reset()
+	// Both agents load direct extensions, not their helpers. Imports are still checked.
+	for _, dir := range []string{".omp/extensions/", ".pi/extensions/"} {
+		r.write(dir+"guard.ts", "import { start } from './missing';\nexport default start;\n")
+		r.write(dir+"review.js", "export default function review() {}\n")
+		r.write(dir+"lib/help.ts", "export const help = 1;\n")
+		r.expect(r.broken(), "structure/orphans "+dir+"lib/help.ts", "structure/unresolved "+dir+"guard.ts")
+		reset()
+	}
 	r.write("lib.ts", "import { panel } from './admin/panel';\nexport const lib = panel;\n")
 	r.expect(r.broken(), "reach/public-without-admin "+page)
 	reset()
@@ -107,6 +128,57 @@ func TestVerifyStructure(t *testing.T) {
 	r.expect(r.broken("--push"), "place/routes app/(admin)/page.tsx")
 }
 
+func TestInitSoueiIsOptional(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"default", []string{"init"}},
+		{"opt-in", []string{"init", "--souei"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRepo(t, "")
+			if err := os.Remove("argos.toml"); err != nil {
+				t.Fatal(err)
+			}
+			// The presence of a project installation must not opt the user in.
+			r.write("node_modules/.bin/souei", "#!/bin/sh\nexit 1\n")
+			if err := os.Chmod("node_modules/.bin/souei", 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := output(t, tc.args...); err != nil {
+				t.Fatal(err)
+			}
+			r.write("a.ts", "export const a = 1\n")
+			if tc.name == "default" {
+				r.expect(r.broken())
+				if out, err := output(t, "doctor"); err != nil || strings.Contains(out, " Souei:") {
+					t.Fatalf("unrequested integration: %q %v", out, err)
+				}
+			} else {
+				if _, err := output(t, "verify"); err == nil || !strings.Contains(err.Error(), "souei scan") {
+					t.Fatalf("requested structure checks must fail if the scan fails: %v", err)
+				}
+				r.expect(r.broken("secrets"))
+			}
+		})
+	}
+}
+
+func TestSoueiOptIn(t *testing.T) {
+	r := soueiRepo(t, "")
+	if err := os.Remove("argos.toml"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := output(t, "init", "--souei"); err != nil {
+		t.Fatal(err)
+	}
+	r.write("app/page.tsx", "import { title } from '../lib';\nexport default function Page() { return <p>{title}</p> }\n")
+	r.expect(r.broken(), "structure/unresolved app/page.tsx")
+	r.write("lib.ts", "export const title = 'Home';\n")
+	r.expect(r.broken())
+}
+
 func TestVerifyStructureNeedsSouei(t *testing.T) {
 	r := newRepo(t, "structure = true\n")
 	git, err := exec.LookPath("git")
@@ -114,7 +186,9 @@ func TestVerifyStructureNeedsSouei(t *testing.T) {
 		t.Fatal(err)
 	}
 	bin := t.TempDir()
-	os.Symlink(git, bin+"/git")
+	if err := os.Symlink(git, bin+"/git"); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("PATH", bin)
 	r.write("a.ts", "1\n")
 	if _, err := output(t, "verify"); err == nil || !strings.Contains(err.Error(), "npm install") {
@@ -124,12 +198,16 @@ func TestVerifyStructureNeedsSouei(t *testing.T) {
 }
 
 func TestImpact(t *testing.T) {
-	needsSouei(t)
-	r := newRepo(t, structureRules)
+	r := soueiRepo(t, `structure = false
+[[area]]
+name = "database"
+files = ["db.ts"]
+`)
 	r.write("db.ts", "export const db = 1;\n")
 	r.write("lib.ts", "import { db } from './db';\nexport const lib = db;\n")
 	r.write("alone.ts", "export const alone = 1;\n")
 	r.write("app/page.tsx", "import { lib } from '../lib';\nexport default function P() { return <p>{lib}</p> }\n")
+	r.expect(r.broken()) // No orphan check for alone.ts; impact opts in separately.
 	r.git("commit", "-qm", "base")
 	measure := func(args ...string) impact {
 		t.Helper()
@@ -155,7 +233,9 @@ func TestImpact(t *testing.T) {
 	if _, err := output(t, "impact", "gone.ts"); err == nil {
 		t.Error("accepted a file that does not exist")
 	}
-	if _, err := os.Stat("project-map"); err == nil {
-		t.Error("impact wrote to the project")
+	for _, dir := range []string{"project-map", "souei"} {
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Errorf("impact left reports in %s: %v", dir, err)
+		}
 	}
 }

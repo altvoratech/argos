@@ -24,7 +24,9 @@ func (s Store) own() []string {
 		own = append(own, filepath.Join(dir, "argos"))
 	}
 	if home, err := os.UserHomeDir(); err == nil {
-		own = append(own, filepath.Join(home, ".omp", "agent", "extensions", "argos.ts"), filepath.Join(home, ".claude", "settings.json"))
+		for _, agent := range []string{"claude", "omp", "pi"} {
+			own = append(own, filepath.Join(home, ConnectionFile(agent, true)))
+		}
 	}
 	return own
 }

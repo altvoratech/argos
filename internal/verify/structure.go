@@ -208,7 +208,7 @@ func orphans(before, after *souei.Map, entries glob.Set) []Finding {
 	return found
 }
 
-// Next.js, Storybook and test runners find these by name, so nobody imports them.
+// Next.js, Storybook, test runners and OMP find these by name, so nobody imports them.
 var (
 	routeFiles = []string{
 		"page", "layout", "template", "default", "loading", "error", "global-error", "not-found", "global-not-found",
@@ -219,7 +219,11 @@ var (
 
 func convention(name string) bool {
 	dir, base := path.Split(name)
-	base = strings.TrimSuffix(base, path.Ext(base))
+	ext := path.Ext(base)
+	if (dir == ".omp/extensions/" || dir == ".pi/extensions/") && (ext == ".ts" || ext == ".js") {
+		return true
+	}
+	base = strings.TrimSuffix(base, ext)
 	return strings.Contains(base, ".stories") || strings.Contains("/"+dir, "/__mocks__/") ||
 		slices.Contains(rootFiles, base) && (dir == "" || strings.HasSuffix("/"+dir, "/src/")) ||
 		slices.Contains(routeFiles, base) && strings.Contains("/"+dir, "/app/")

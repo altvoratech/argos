@@ -1,48 +1,257 @@
-// Installs the packed npm packages in a new project and uses them from a subfolder.
-// Usage: node npm/smoke.mjs <packages> <target>
-import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+// Usage: node npm/smoke.mjs <packages|--published> <target>
+import assert from "node:assert/strict";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
+import { registry } from "./registry.mjs";
 
-const [packages, target] = [resolve(process.argv[2]), process.argv[3]];
-const { version } = JSON.parse(readFileSync(new URL("argos/package.json", import.meta.url), "utf8"));
-const app = mkdtempSync(join(tmpdir(), "argos-"));
+const [, , packages, target] = process.argv;
+assert.equal(target, `${process.platform}-${process.arch}`);
+const { name, version } = JSON.parse(readFileSync(new URL("argos/package.json", import.meta.url)));
+const spec = `${name}@${version}`;
+const expected = `argos ${version}`;
+const local = packages === "--published" ? null : await registry(packages);
+const tmp = mkdtempSync(join(tmpdir(), "argos-"));
+const app = join(tmp, "app with spaces");
 const deep = join(app, "src", "deep");
-mkdirSync(deep, { recursive: true });
-writeFileSync(join(app, "package.json"), '{"name":"app","private":true}');
-execFileSync("git", ["init", "-q"], { cwd: app });
-
-const file = (name) => join(packages, `altvoratech-${name}-${version}.tgz`);
-execFileSync("npm", ["install", "--save-dev", "--no-audit", "--no-fund", file(`argos-${target}`), file("argos")], { cwd: app, stdio: "inherit" });
-
-const command = join(app, "node_modules", ".bin", "argos");
-const env = { ...process.env, XDG_STATE_HOME: join(app, "state"), XDG_CONFIG_HOME: join(app, "config") };
-const argos = (cwd, ...args) => spawnSync(command, args, { cwd, env, encoding: "utf8" });
-const check = (ok, what, r) => {
-  if (ok) return console.log("✓", what);
-  console.error("✗", what, "\n", r?.stdout, r?.stderr, r?.error ?? "");
-  process.exit(1);
+const state = join(tmp, "state");
+const env = {
+  PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: tmp, XDG_STATE_HOME: state, XDG_CONFIG_HOME: join(tmp, "config"),
+  npm_config_registry: local?.url ?? "https://registry.npmjs.org/", npm_config_cache: join(tmp, "cache"),
+  npm_config_audit: "false", npm_config_fund: "false", npm_config_ignore_scripts: "true",
 };
-let r = argos(app, "--version");
-check(r.stdout.trim() === `argos ${version}`, "version", r);
-r = argos(app, "init");
-check(r.status === 0 && existsSync(join(app, "argos.toml")), "init", r);
-writeFileSync(join(app, "argos.toml"), 'version = 1\n[[disk]]\npath = "/"\nused_warn = 100\nused_crit = 100\n');
-r = argos(deep, "check", "--json");
-check(r.status === 0 && JSON.parse(r.stdout).checks[0].metrics.available_bytes > 0, "check from a subfolder", r);
-check(!existsSync(join(app, "state")), "check leaves no trace");
-writeFileSync(join(app, "argos.toml"), 'version = 1\n[[http]]\nurl = "http://127.0.0.1:1/"\nattempts = 1\n');
-r = argos(deep, "check");
-check(r.status === 2 && r.stdout.includes("critical"), "exit code of a problem passed on", r);
-writeFileSync(join(app, "argos.toml"), "version = 1\n[verify]\n");
-writeFileSync(join(app, ".gitignore"), "node_modules\n");
-execFileSync("git", ["add", "."], { cwd: app });
-r = argos(deep, "verify");
-check(r.status === 0, "verify", r);
-writeFileSync(join(app, ".env"), "KEY=1\n");
-execFileSync("git", ["add", "."], { cwd: app });
-r = argos(deep, "verify");
-check(r.status === 2 && r.stdout.includes("secrets/file-name"), "a secret blocks the commit", r);
-r = argos(deep, "nonexistent");
-check(r.status === 3 && r.stderr.includes("unknown command"), "exit code of a misuse passed on", r);
+const npm = async (cwd, ...args) => (await promisify(execFile)("npm", args, { cwd, env })).stdout.trim();
+const command = join(app, "node_modules/.bin/argos");
+const config = (text) => writeFileSync(join(app, "argos.toml"), `version = 1\n${text}\n`);
+function run(status, ...args) {
+  const r = spawnSync(command, args, { cwd: deep, env, encoding: "utf8" });
+  assert.equal(r.status, status, `${args.join(" ")}: ${r.error ?? r.stderr}\n${r.stdout}`);
+  return r;
+}
+
+try {
+  mkdirSync(deep, { recursive: true });
+  const manifest = join(app, "package.json");
+  writeFileSync(manifest, JSON.stringify({ name: "app", private: true, type: "module", scripts: { argos: "argos" } }));
+  const git = (...args) => execFileSync("git", args, { cwd: app, env });
+  git("init", "-q");
+  await npm(app, "install", "--save-dev", "--save-exact", spec);
+  assert.deepEqual(JSON.parse(readFileSync(manifest)).devDependencies, { [name]: version });
+  assert.equal(await npm(app, "run", "--silent", "argos", "--", "--version"), expected);
+  await npm(app, "ci");
+  assert.equal(run(0, "--version").stdout.trim(), expected);
+  console.log("Local devDependency and clean install:", expected, target);
+
+  execFileSync(command, ["init"], { cwd: app, env });
+  assert.ok(existsSync(join(app, "argos.toml")));
+  assert.match(run(0, "help", "skill", "update").stdout, /Usage: argos skill update/);
+  const setup = spawnSync(command, ["setup", "skills"], { cwd: app, env, encoding: "utf8", input: "y\nask\nsource\ny\n" });
+  assert.equal(setup.status, 0, setup.stderr);
+  assert.match(setup.stdout, /Proposed changes/);
+  assert.ok(run(0, "validate").stdout.includes("guard.skills/argos"));
+  run(0, "skill", "check");
+  for (const section of ["hooks", "ci"]) {
+    const plan = (input) => execFileSync(command, ["setup", section], { cwd: deep, env, input, encoding: "utf8" });
+    assert.match(plan("n\n"), /No changes made/);
+    assert.match(plan("y\n"), /Saved project setup/);
+    assert.match(plan(""), /No changes needed/);
+  }
+  const diagnostics = run(0, "doctor").stdout;
+  assert.match(diagnostics, /commit-msg: installed/);
+  assert.match(diagnostics, /pre-push: installed/);
+  assert.match(diagnostics, /argos\.yml present/);
+  config('[[disk]]\npath = "/"\nused_warn = 100\nused_crit = 100');
+  run(1, "skill", "check");
+  run(0, "update");
+  run(0, "skill", "check");
+  assert.ok(JSON.parse(run(0, "check", "--json").stdout).checks[0].metrics.available_bytes > 0);
+  assert.ok(!existsSync(state), "doctor and check leave no state");
+  config('[[disk]]\npath = "/"\nused_warn = 0.001\nused_crit = 100');
+  assert.match(run(1, "check").stdout, /warning/);
+  await stopWatcher("SIGTERM");
+  await stopWatcher("SIGINT");
+  config('[[http]]\nurl = "http://127.0.0.1:1/"\nattempts = 1');
+  assert.match(run(2, "check").stdout, /critical/);
+  assert.match(run(3, "nonexistent").stderr, /unknown command/);
+  config("[verify]");
+  writeFileSync(join(app, ".gitignore"), "node_modules\n");
+  git("add", ".");
+  assert.match(run(0, "verify").stdout, /verified/);
+  const commit = () => spawnSync("git", ["-c", "user.name=Smoke", "-c", "user.email=test@example.invalid", "commit", "-qm", "example"], { cwd: app, env, encoding: "utf8" });
+  const clean = commit();
+  assert.equal(clean.status, 0, clean.stderr);
+  const refused = spawnSync(command, ["verify", "--push"], { cwd: app, env, encoding: "utf8", input: "incomplete ref\n" });
+  assert.equal(refused.status, 3);
+  assert.match(refused.stderr, /pre-push/);
+  writeFileSync(join(app, ".env"), "KEY=1\n");
+  git("add", ".");
+  assert.match(run(2, "verify").stdout, /secrets\/file-name/);
+  const blocked = commit();
+  assert.equal(blocked.status, 1, blocked.stderr);
+  assert.match(blocked.stderr, /secrets\/file-name/);
+  console.log("Confirmed local Git hooks and GitHub Actions setup passed");
+  console.log("Checks, exit codes, watch signals and staged secret passed");
+
+  run(3, "connect", "claude", "--user");
+  run(0, "connect", "claude");
+  run(0, "connect", "omp");
+  run(0, "connect", "pi");
+  const event = { hook_event_name: "PreToolUse", session_id: "smoke", cwd: deep, tool_name: "Read", tool_input: { file_path: ".env" } };
+  const hook = JSON.parse(readFileSync(join(app, ".claude/settings.json"))).hooks.PreToolUse[0].hooks[0];
+  const guard = hook.command.replace("${CLAUDE_PROJECT_DIR}", app);
+  assert.ok(guard.startsWith(join(app, "node_modules/")));
+  const answer = execFileSync(guard, hook.args, { cwd: deep, env, input: JSON.stringify(event) });
+  assert.equal(JSON.parse(answer).hookSpecificOutput.permissionDecision, "deny");
+  assert.match(JSON.parse(answer).hookSpecificOutput.permissionDecisionReason, /^Argos \[project\] \(secret\)/);
+  // Node 24 can load the generated TypeScript extension directly.
+  if (Number(process.versions.node.split(".")[0]) >= 24) {
+    // The host loads the TS file. A native installation must not require
+    // packages in the checkout, or a separate Node executable on PATH.
+    const standalone = join(tmp, "Go project");
+    const native = join(tmp, "argos");
+    mkdirSync(standalone);
+    copyFileSync(join(app, "node_modules", `${name}-${target}`, "bin/argos"), native);
+    execFileSync("git", ["init", "-q"], { cwd: standalone, env });
+    execFileSync(native, ["connect", "omp"], { cwd: standalone, env });
+    const extension = (root) => pathToFileURL(join(root, ".omp/extensions/argos.ts")).href;
+    const skill = join(app, ".agents/skills/review/SKILL.md");
+    const markdown = "---\nname: review\ndescription: Review changes.\n---\nRead the diff.\n";
+    mkdirSync(dirname(skill), { recursive: true });
+    writeFileSync(skill, markdown);
+    config('[guard.skills]\nenabled = true\n[[guard.skills.require]]\nname = "review"\nfiles = ["src/deep/guarded.ts"]\nskills = ["review"]');
+    const checkSecret = `import assert from "node:assert/strict";
+      const {default: activate} = await import(process.argv[1]);
+      const handlers = new Map();
+      activate({on: (name, fn) => handlers.set(name, fn)});
+      const ctx = {cwd:process.cwd(), sessionManager:{getSessionId:()=> 'smoke'}, agent:{kind:'main', id:'Main'}};
+      const result = await handlers.get('tool_call')({toolName:'read', input:{path:'.env'}}, ctx);
+      assert.ok(result?.block && result.reason.includes('Argos [project] (secret)'), result?.reason);`;
+    execFileSync(process.execPath, ["--input-type=module", "-e", checkSecret, extension(standalone)], {
+      cwd: standalone, env: { ...env, PATH: "" },
+    });
+    assert.ok(!existsSync(join(standalone, "node_modules")) && !existsSync(join(standalone, "package.json")));
+    console.log("Standalone OMP hook refused a secret read without project dependencies");
+    const test = `${checkSecret}
+      const write = (actor) => handlers.get('tool_call')({toolName:'write', input:{path:'guarded.ts'}}, actor);
+      const path = ${JSON.stringify(skill)};
+      const text = ${JSON.stringify(markdown.trimEnd())};
+      const read = {toolName:'read', input:{path:'skill://review'}, isError:false,
+        content:[{type:'text', text:'[Skill file: ' + path + ']\\n' + text}],
+        details:{resolvedPath:path, displayContent:{text, startLine:1}}};
+      const post = handlers.get('tool_result');
+      await post({...read, isError:true}, ctx);
+      await post({...read, details:{...read.details, truncation:{truncated:true}}}, ctx);
+      assert.ok((await write(ctx))?.block, 'a failed or truncated read must not count');
+      const person = {...ctx, hasUI:true, ui:{select:async (_message, options) => options[1]}};
+      assert.equal(await write(person), undefined, 'the user may approve this action');
+      assert.ok((await write(ctx))?.block, 'one approval must not count as a read');
+      await post(read, ctx);
+      assert.equal(await write(ctx), undefined);
+      const sub = {...ctx, agent:{kind:'sub', id:'Reviewer'}};
+      assert.ok((await write(sub))?.block, 'a subagent must read for itself');
+      await handlers.get('session_compact')({}, ctx);
+      assert.ok((await write(ctx))?.block, 'compaction must expire the read');
+      await post({...read, input:{path}, content:[{type:'text', text}], details:{}}, ctx);
+      assert.equal(await write(ctx), undefined);
+      await handlers.get('session_shutdown')({}, sub);
+      assert.equal(await write(ctx), undefined);
+      await handlers.get('session_shutdown')({}, ctx);
+      assert.ok((await write(ctx))?.block, 'a resumed session must read again');`;
+    execFileSync(process.execPath, ["--input-type=module", "-e", test, extension(app)], { cwd: deep, env });
+    execFileSync(process.execPath, [fileURLToPath(new URL("./approvals.mjs", import.meta.url)), extension(app)],
+      { cwd: app, env, stdio: "inherit" });
+  }
+  console.log("Project agent hooks refused a secret read");
+
+  const prefix = join(tmp, "global");
+  await npm(tmp, "install", "--global", "--prefix", prefix, spec);
+  const global = join(prefix, "bin/argos");
+  assert.equal(execFileSync(global, ["--version"], { cwd: tmp, env }).toString().trim(), expected);
+  const inHome = (args, input = "") => execFileSync(global, args, { cwd: tmp, env, input, encoding: "utf8" });
+  const userFiles = [".claude/settings.json", ".omp/agent/extensions/argos.ts", ".pi/agent/extensions/argos.ts"];
+  const noneInstalled = () => {
+    for (const file of userFiles) assert.ok(!existsSync(join(tmp, file)), `unexpected user integration: ${file}`);
+  };
+  noneInstalled();
+  assert.match(inHome(["setup", "--user"], "y\ny\ny\n\n"), /No changes made/);
+  noneInstalled();
+  assert.match(inHome(["setup", "--user"], "y\ny\ny\ny\n"), /Saved agent settings/);
+  assert.match(inHome(["connect", "claude", "--user"]), /No changes needed/);
+  const userReport = inHome(["doctor", "--user"]);
+  for (const agent of ["claude", "omp", "pi"]) assert.match(userReport, new RegExp(`${agent}: .*Argos hook: user`));
+  const user = JSON.parse(readFileSync(join(tmp, ".claude/settings.json"))).hooks.PreToolUse[0].hooks[0];
+  const globalDecision = (payload) => JSON.parse(execFileSync(user.command, user.args, {
+    cwd: deep, env, input: JSON.stringify(payload),
+  })).hookSpecificOutput;
+  assert.equal(globalDecision(event).permissionDecision, "deny");
+  if (Number(process.versions.node.split(".")[0]) >= 24) {
+    for (const agent of ["omp", "pi"]) {
+      const local = join(app, `.${agent}/extensions/argos.ts`);
+      const personal = join(tmp, `.${agent}/agent/extensions/argos.ts`);
+      execFileSync(process.execPath, [fileURLToPath(new URL("./scopes.mjs", import.meta.url)), agent,
+        pathToFileURL(local).href, pathToFileURL(personal).href], { cwd: app, env, stdio: "inherit" });
+    }
+  }
+  const unconfigured = join(tmp, "without-config");
+  mkdirSync(unconfigured);
+  execFileSync("git", ["init", "-q"], { cwd: unconfigured, env });
+  const readSecret = { hook_event_name: "PreToolUse", session_id: "without-config", cwd: unconfigured,
+    tool_name: "Read", tool_input: { file_path: join(unconfigured, ".env") } };
+  const decision = JSON.parse(execFileSync(user.command, user.args, { cwd: unconfigured, env, input: JSON.stringify(readSecret) }));
+  assert.equal(decision.hookSpecificOutput.permissionDecision, "deny");
+  assert.match(decision.hookSpecificOutput.permissionDecisionReason, /^Argos \[global\] \(secret\)/);
+  assert.ok(!existsSync(join(unconfigured, "argos.toml")));
+  console.log("User hook refused a secret read without a project configuration");
+  // A native-to-npm switch must update only unchanged user integrations.
+  const relocated = join(tmp, "new argos");
+  copyFileSync(user.command, relocated);
+  execFileSync(relocated, ["setup", "--user"], { cwd: tmp, env, input: "y\ny\ny\ny\n" });
+  const relocatedPath = JSON.parse(readFileSync(join(tmp, userFiles[0]))).hooks.PreToolUse[0].hooks[0].command;
+  for (const file of userFiles.slice(1)) assert.ok(readFileSync(join(tmp, file), "utf8").includes(pathToFileURL(relocatedPath).href));
+  assert.notEqual(relocatedPath, user.command);
+  assert.match(inHome(["setup", "--user"], "y\ny\ny\ny\n"), /Saved agent settings/);
+  assert.equal(JSON.parse(readFileSync(join(tmp, userFiles[0]))).hooks.PreToolUse[0].hooks[0].command, user.command);
+  assert.match(inHome(["uninstall", "--user"], "y\ny\ny\ny\n"), /Saved agent settings/);
+  noneInstalled();
+  assert.ok(existsSync(join(app, ".omp/extensions/argos.ts")), "user cleanup removed a project extension");
+  inHome(["connect", "claude", "--user"], "y\n");
+  const rulesBefore = readFileSync(join(app, "argos.toml"));
+  execFileSync(command, ["setup", "agents"], { cwd: app, env, input: "y\nn\nn\ny\n" });
+  assert.equal(JSON.parse(readFileSync(join(app, ".claude/settings.json"))).hooks.PreToolUse, undefined);
+  assert.deepEqual(readFileSync(join(app, "argos.toml")), rulesBefore);
+  config('[[guard.create]]\nname = "review"\nfiles = ["protected/**"]');
+  const create = globalDecision({ ...event, tool_name: "Write", tool_input: { file_path: join(app, "protected/new.ts") } });
+  assert.equal(create.permissionDecision, "ask");
+  assert.match(create.permissionDecisionReason, /^Argos \[global\] \(create\/review\)/);
+  inHome(["uninstall", "--user", "claude"], "y\n");
+  console.log("Global Claude hook enforced project rules after removing the duplicate project hook");
+  const npx = await promisify(execFile)("npx", ["--yes", spec, "--version"], { cwd: tmp, env });
+  assert.equal(npx.stdout.trim(), expected);
+  console.log("Global installation, user hook and scoped npx passed");
+
+  chmodSync(join(app, "node_modules", `${name}-${target}`, "bin/argos"), 0o644);
+  assert.match(run(3, "check").stderr, /EACCES/);
+  await npm(app, "ci", "--omit=optional");
+  assert.match(run(3, "check").stderr, /--omit=optional/);
+  await npm(app, "ci", "--omit=dev");
+  assert.ok(!existsSync(command), "production install must omit Argos");
+  console.log("Unavailable binary and production install passed");
+} finally {
+  local?.close();
+  rmSync(tmp, { recursive: true, force: true });
+}
+
+async function stopWatcher(signal) {
+  const watcher = spawn(command, ["watch"], { cwd: deep, env, stdio: ["ignore", "pipe", "inherit"] });
+  const timeout = setTimeout(() => watcher.kill("SIGKILL"), 10000);
+  try {
+    watcher.stdout.once("data", () => watcher.kill(signal));
+    assert.deepEqual(await once(watcher, "exit"), [0, null], `watch did not stop cleanly on ${signal}`);
+  } finally {
+    clearTimeout(timeout);
+  }
+}

@@ -18,6 +18,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mattn/go-isatty"
+
 	"github.com/altvoratech/argos/internal/check"
 	"github.com/altvoratech/argos/internal/config"
 	"github.com/altvoratech/argos/internal/episode"
@@ -36,20 +38,33 @@ func (s Status) Error() string { return "worst level: " + string(s) }
 
 // Run executes one command line, without the program name.
 func Run(args []string) error {
-	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" || len(args) == 1 && args[0] == "help" {
-		fmt.Println(usage)
-		return nil
+	if len(args) == 0 {
+		return showHelp(nil)
+	}
+	if helpWord(args[0]) {
+		return showHelp(args[1:])
 	}
 	if args[0] == "--version" {
 		fmt.Println("argos", Version)
 		return nil
 	}
-	if args[0] == "help" {
-		args = []string{args[1], "--help"}
+	if args[0] == "skill" || args[0] == "setup" {
+		switch {
+		case len(args) == 1 && args[0] == "skill":
+			return showHelp(args)
+		case len(args) > 1 && helpWord(args[1]):
+			return showHelp(append([]string{args[0]}, args[2:]...))
+		case len(args) == 3 && helpWord(args[2]):
+			return showHelp(args[:2])
+		}
+	}
+	if len(args) == 2 && (args[0] == "update" || args[0] == "init") && args[1] == "help" {
+		return showHelp(args[:1])
 	}
 	command, ok := map[string]func(*flag.FlagSet, []string) error{
-		"init": runInit, "validate": runValidate, "check": runCheck, "watch": runWatch, "episodes": runEpisodes,
+		"init": runInit, "validate": runValidate, "doctor": runDoctor, "check": runCheck, "watch": runWatch, "episodes": runEpisodes,
 		"verify": runVerify, "impact": runImpact, "context": runContext, "requests": runRequests,
+		"skill": runSkill, "update": runUpdate, "setup": runSetup, "uninstall": runUninstall,
 		"guard": runGuard, "allow": runAllow, "readonly": runReadOnly, "connect": runConnect, "judge": runJudge,
 	}[args[0]]
 	if !ok {
@@ -60,7 +75,7 @@ func Run(args []string) error {
 	flags.Usage = func() {}
 	err := command(flags, args[1:])
 	if errors.Is(err, flag.ErrHelp) {
-		fmt.Println(commandHelp[args[0]])
+		return showHelp(args[:1])
 	}
 	return err
 }
@@ -78,12 +93,15 @@ func (o *options) register(flags *flag.FlagSet) {
 }
 
 func (o *options) load() (*config.Config, error) {
+	var err error
 	if o.file == "" {
-		file, err := config.Find(".")
-		if err != nil {
-			return nil, err
-		}
-		o.file = file
+		o.file, err = config.Find(".")
+	} else {
+		// The project name defaults to the configuration's parent directory.
+		o.file, err = filepath.Abs(o.file)
+	}
+	if err != nil {
+		return nil, err
 	}
 	return config.Load(o.file)
 }
@@ -135,19 +153,58 @@ func sensors(c *config.Config, only []string) ([]probe.Scheduled, error) {
 
 func runInit(flags *flag.FlagSet, args []string) error {
 	user := flags.Bool("user", false, "")
+	structure := flags.Bool("souei", false, "")
+	skill := flags.Bool("skill", false, "")
+	guided := flags.Bool("setup", false, "")
+	require := flags.Bool("guard-skills", false, "")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	file := config.FileName
-	if *user {
-		dir, err := os.UserConfigDir()
+	if flags.NArg() != 0 {
+		return errors.New("init takes no positional arguments. See: argos help init")
+	}
+	if *user && *skill {
+		return errors.New("--skill is for a project, not --user")
+	}
+	if *user && *structure {
+		return errors.New("--souei is for a project, not --user")
+	}
+	if *guided && flags.NFlag() != 1 {
+		return errors.New("use init --setup by itself to choose options interactively")
+	}
+	if *require && !*skill {
+		return errors.New("--guard-skills needs --skill. Use: argos init --skill --guard-skills")
+	}
+	if !*user {
+		root, err := os.Getwd()
 		if err != nil {
 			return err
 		}
-		file = filepath.Join(dir, "argos", config.FileName)
-		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		if *guided || len(args) == 0 && isatty.IsTerminal(os.Stdin.Fd()) && isatty.IsTerminal(os.Stdout.Fd()) {
+			return interactive(root, "", true, !*guided)
+		}
+		s, err := newSetup(root, true)
+		if err != nil {
 			return err
 		}
+		s.guide = *skill
+		if *structure {
+			s.opts.Structure = structure
+		}
+		if *require {
+			s.opts.Enabled = require
+			s.opts.OnMissing = "ask"
+			_, s.opts.Files = sources(root)
+		}
+		return s.apply(nil)
+	}
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return err
+	}
+	file := filepath.Join(dir, "argos", config.FileName)
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		return err
 	}
 	f, err := os.OpenFile(file, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if errors.Is(err, os.ErrExist) {
@@ -189,6 +246,11 @@ func runValidate(flags *flag.FlagSet, args []string) error {
 	if c.Guard != nil {
 		for _, r := range c.Guard.Create {
 			names = append(names, "guard.create/"+r.Name)
+		}
+		if s := c.Guard.Skills; s != nil && s.Enabled {
+			for _, r := range s.Require {
+				names = append(names, "guard.skills/"+r.Name)
+			}
 		}
 	}
 	fmt.Printf("%s is valid: %s\n", c.Path, strings.Join(names, ", "))

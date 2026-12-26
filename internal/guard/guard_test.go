@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -51,6 +52,51 @@ func TestEventsOfAnAgent(t *testing.T) {
 	ask(write, "ask")
 	if _, err := Handle(t.Context(), s, Event{Name: "PreToolUse", Session: "main", Cwd: dir, Tool: "edit", Input: json.RawMessage(`{"input":"?"}`)}); err == nil {
 		t.Error("an edit without a file must not pass")
+	}
+}
+
+func TestOnlySingleProjectCreatesCanBeRemembered(t *testing.T) {
+	root, s := t.TempDir(), Store{Dir: t.TempDir()}
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const rules = `version = 1
+[[guard.create]]
+name = "services"
+files = ["services/**"]
+[[guard.create]]
+name = "review"
+files = ["services/db.ts"]
+`
+	if err := os.WriteFile(filepath.Join(root, "argos.toml"), []byte(rules), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(adapter, tool, input string) *Specific {
+		t.Helper()
+		reply, err := Handle(t.Context(), s, Event{
+			Name: "PreToolUse", Session: "one", Cwd: root, Adapter: adapter, Tool: tool, Input: json.RawMessage(input),
+		})
+		if err != nil || reply.Specific == nil || reply.Specific.Decision != "ask" {
+			t.Fatalf("%s %s: expected approval, got %+v, %v", adapter, tool, reply.Specific, err)
+		}
+		return reply.Specific
+	}
+	const input = `{"path":"services/a.ts"}`
+	first := ask("omp", "write", input)
+	if first.Create == nil || first.Create.Folder != "services" || first.Create.Rule != "create/services" {
+		t.Fatalf("missing approval scope: %+v", first)
+	}
+	mixed := ask("omp", "write", `{"path":"services/db.ts"}`)
+	if mixed.Create != nil || !strings.Contains(mixed.Reason, "create/services") || !strings.Contains(mixed.Reason, "create/review") {
+		t.Fatalf("a combined prompt should show both risks without a session option: %+v", mixed)
+	}
+	if ask("", "Write", input).Create != nil || ask("omp", "bash", `{"command":"touch services/a.ts"}`).Create != nil {
+		t.Fatal("only the OMP write tool can offer a session grant")
+	}
+	script := ask("omp", "eval", `{"code":"p.unlink(); subprocess.run(private_input)"}`)
+	if script.Create != nil || strings.Contains(script.Reason, "private_input") ||
+		!strings.Contains(script.Reason, "delete files") || !strings.Contains(script.Reason, "run other commands") {
+		t.Fatalf("missing or unsafe script description: %+v", script)
 	}
 }
 

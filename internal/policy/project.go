@@ -238,10 +238,13 @@ func scratch(path, root string) bool {
 // own protects what keeps the guard working.
 func (i *inspection) own(path string, deleting bool) bool {
 	for _, own := range i.rules.Own {
-		if real, err := canonical("/", own); err == nil {
-			own = real
+		real, err := canonical("/", own)
+		if err != nil {
+			real = own
 		}
-		if inside(path, own) || deleting && inside(own, path) {
+		// Removing a symlink or its parent disconnects the guard just as
+		// effectively as deleting the resolved settings file.
+		if inside(path, real) || deleting && (inside(real, path) || real != own && inside(own, path)) {
 			i.add(Deny, "self-defense", "Only the user changes what Argos uses to protect the project.", path, path)
 			return true
 		}
@@ -258,7 +261,9 @@ func (i *inspection) guards(path, root string) {
 	rel = filepath.ToSlash(rel)
 	first, _, _ := strings.Cut(rel, "/")
 	if rel == "argos.toml" || first == ".husky" || first == ".githooks" || strings.HasPrefix(rel, ".omp/extensions/argos") ||
-		rel == ".claude/settings.json" || rel == ".claude/settings.local.json" {
+		rel == ".github/workflows" || strings.HasPrefix(rel, ".github/workflows/") ||
+		rel == ".claude/settings.json" || rel == ".claude/settings.local.json" ||
+		rel == ".pi" || rel == ".pi/extensions" || rel == ".pi/extensions/argos.ts" {
 		i.add(Ask, "guard-config", "This file keeps the rules of the project running.", path, path)
 	}
 }
@@ -275,6 +280,7 @@ func (i *inspection) write(cwd, name string) error {
 	if !scratch(path, root) {
 		i.readOnly("This writes to a file.", path)
 	}
+	i.skills(cwd, name, path, root, "write")
 	if err := i.create(path, root); err != nil || root == "" {
 		return err
 	}
@@ -340,6 +346,7 @@ func (i *inspection) remove(cwd, name string, forced bool) error {
 		i.readOnly("This deletes a file.", path)
 	}
 	i.guards(path, root)
+	i.skills(cwd, name, path, root, "write")
 	if root != "" {
 		rel, err := filepath.Rel(root, path)
 		if err != nil {

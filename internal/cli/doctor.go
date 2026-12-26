@@ -1,0 +1,300 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/altvoratech/argos/internal/check"
+	"github.com/altvoratech/argos/internal/config"
+	"github.com/altvoratech/argos/internal/guard"
+	"github.com/altvoratech/argos/internal/setup"
+	"github.com/altvoratech/argos/internal/skills"
+	"github.com/altvoratech/argos/internal/souei"
+)
+
+func runDoctor(flags *flag.FlagSet, args []string) error {
+	var o options
+	user := flags.Bool("user", false, "")
+	flags.StringVar(&o.file, "config", "", "")
+	flags.StringVar(&o.state, "state", "", "")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return errors.New("doctor takes no positional arguments")
+	}
+	if *user {
+		if o.file != "" || o.state != "" {
+			return errors.New("use argos doctor --user without --config or --state")
+		}
+		if _, err := os.UserHomeDir(); err != nil {
+			return err
+		}
+		fmt.Println("User agent integrations (all projects). Project hooks shown for comparison only.")
+		doctorAgents(doctorRoot(""), nil)
+		return nil
+	}
+
+	failed := false
+	report := func(name string, ok bool, detail string) {
+		status := "ok"
+		if !ok {
+			status, failed = "error", true
+		}
+		fmt.Printf("%s %s: %s\n", status, name, check.Clean(detail))
+	}
+	binary, err := os.Executable()
+	if err != nil {
+		binary = "cannot locate executable"
+	}
+	report("Argos", err == nil, fmt.Sprintf("%s (%s/%s) %s", Version, runtime.GOOS, runtime.GOARCH, binary))
+
+	c, err := o.load()
+	switch {
+	case o.file == "":
+		report("Config", false, "no argos.toml found; run argos init or choose --config FILE")
+	case err != nil:
+		// Parse errors can quote arbitrary values from the file.
+		report("Config", false, "invalid or unreadable file; check it with argos validate")
+	default:
+		report("Config", true, c.Path)
+	}
+
+	git, supported := doctorGit()
+	if c != nil && c.Verify != nil {
+		report("Git", supported, git+" (verify needs 2.35 or newer)")
+	} else {
+		fmt.Println("optional Git:", git)
+	}
+	root := doctorRoot(o.file)
+	if c != nil {
+		if bad := doctorEnv(c); len(bad) != 0 {
+			report("Environment", false, "missing or invalid: "+strings.Join(bad, ", "))
+		} else {
+			report("Environment", true, "required variables set")
+		}
+		if c.Notify.Desktop {
+			if _, err := exec.LookPath("notify-send"); err != nil {
+				report("Desktop", false, "notify-send not found on PATH")
+			} else {
+				report("Desktop", true, "notify-send on PATH")
+			}
+		}
+		if c.Guard != nil && c.Guard.Skills != nil && c.Guard.Skills.Enabled {
+			seen := map[string]bool{}
+			for _, rule := range c.Guard.Skills.Require {
+				for _, name := range rule.Skills {
+					if seen[name] {
+						continue
+					}
+					seen[name] = true
+					skill, err := skills.Find(root, name)
+					if err != nil {
+						report("Skill "+name, false, "missing or invalid project SKILL.md")
+					} else {
+						report("Skill "+name, true, skill.Path)
+					}
+				}
+			}
+		}
+		if needsSouei(c.Verify) {
+			program, err := souei.Find(root)
+			if err != nil {
+				report("Souei", false, err.Error())
+			} else {
+				report("Souei", true, program)
+			}
+		}
+	}
+	if c != nil || o.state != "" {
+		dir, err := o.stateDir(c)
+		if err != nil {
+			report("State", false, "cannot choose a directory; use --state DIR")
+		} else if parent, ok := writableParent(dir); !ok {
+			report("State", false, "cannot access a writable directory for "+dir)
+		} else if parent != dir {
+			report("State", true, dir+" (not created; writable ancestor: "+parent+")")
+		} else {
+			report("State", true, "writable: "+dir)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(root, ".git")); err == nil && supported {
+		if hooks, err := setup.GitHooks(root); err == nil {
+			for _, hook := range hooks {
+				fmt.Println("optional Git hook:", check.Clean(hook))
+			}
+		} else {
+			fmt.Println("optional Git hooks: cannot inspect the active directory; check core.hooksPath and the Argos installation")
+		}
+		if info, err := os.Lstat(filepath.Join(root, setup.CIPath)); err == nil && info.Mode().IsRegular() {
+			fmt.Println("optional GitHub Actions:", setup.CIPath, "present (not validated)")
+			warnRoot(root, c, setup.CIPath)
+		}
+	}
+	if info, err := os.Lstat(filepath.Join(root, skills.GeneratedPath)); err == nil && info.Mode().IsRegular() {
+		warnRoot(root, c, skills.GeneratedPath)
+	}
+	doctorAgents(root, c)
+	if failed {
+		return errors.New("doctor found unmet requirements")
+	}
+	return nil
+}
+
+var gitVersion = regexp.MustCompile(`^git version (([0-9]+)\.([0-9]+)(\.[0-9]+)?)([.\s-]|$)`)
+
+func doctorGit() (string, bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "--version")
+	// Do not inherit GIT_TRACE destinations: even --version can write to them.
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	if err != nil {
+		return "not found or cannot run", false
+	}
+	m := gitVersion.FindSubmatch(out)
+	if m == nil {
+		return "unknown version", false
+	}
+	major, err1 := strconv.Atoi(string(m[2]))
+	minor, err2 := strconv.Atoi(string(m[3]))
+	return string(m[1]), err1 == nil && err2 == nil && (major > 2 || major == 2 && minor >= 35)
+}
+
+// Never print a value, or a pasted address in place of a variable name.
+var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+func doctorEnv(c *config.Config) []string {
+	var bad []string
+	check := func(name string, http bool) {
+		if name == "" {
+			return
+		}
+		value, err := config.Env(name)
+		if err != nil || http && config.CheckURL(value) != nil {
+			if !envName.MatchString(name) {
+				name = "invalid variable name"
+			}
+			if !slices.Contains(bad, name) {
+				bad = append(bad, name)
+			}
+		}
+	}
+	check(c.Notify.WebhookEnv, true)
+	for _, h := range c.HTTP {
+		check(h.URLEnv, true)
+	}
+	for _, p := range c.Postgres {
+		check(p.URLEnv, false)
+	}
+	for _, j := range c.Jobs {
+		check(j.URLEnv, false)
+	}
+	if c.Verify != nil {
+		for _, r := range c.Verify.Target {
+			check(r.Env, false)
+		}
+	}
+	return bad
+}
+
+// Check access without creating state, even a temporary file or a lock.
+func writableParent(dir string) (string, bool) {
+	for {
+		info, err := os.Lstat(dir)
+		if errors.Is(err, os.ErrNotExist) && filepath.Dir(dir) != dir {
+			dir = filepath.Dir(dir)
+			continue
+		}
+		if err == nil && info.Mode()&os.ModeSymlink != 0 {
+			info, err = os.Stat(dir) // A dangling link is not a creatable directory.
+		}
+		const writeAndSearch = 3
+		return dir, err == nil && info.IsDir() && syscall.Access(dir, writeAndSearch) == nil
+	}
+}
+
+// Find project hooks and dependencies even when invoked below the root, or
+// before the first Git commit. Outside Git use the configuration's directory.
+func doctorRoot(file string) string {
+	dir, err := os.Getwd()
+	if err != nil {
+		return filepath.Dir(file)
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return filepath.Dir(file)
+}
+
+func userHook(agent string) bool {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return false
+	}
+	return doctorHook(agent, filepath.Join(home, guard.ConnectionFile(agent, true)))
+}
+
+func doctorAgents(root string, c *config.Config) {
+	home := isHome(root)
+	for _, choice := range agentChoices {
+		agent := choice.id
+		install := agentStatus(agent)
+		project := guard.ConnectionFile(agent, false)
+		var hooks []string
+		if !home && doctorHook(agent, filepath.Join(root, project)) {
+			hooks = append(hooks, "project")
+			warnRoot(root, c, project)
+		}
+		if userHook(agent) {
+			hooks = append(hooks, "user")
+		}
+		detail := "no Argos hook detected"
+		if len(hooks) > 0 {
+			detail = "Argos hook: " + strings.Join(hooks, ", ")
+		}
+		fmt.Printf("optional %s: %s; %s\n", agent, install, detail)
+		if len(hooks) == 2 {
+			fmt.Printf("Warning: both project and user hooks for %s may cause duplicate prompts. Run argos setup agents to review removing the project hook. The global hook reads project rules.\n", agent)
+		}
+	}
+}
+
+// Detect the hook installed by connect, not merely a settings file. Never
+// evaluate an extension or echo an agent's commands or other settings.
+func doctorHook(agent, path string) bool {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 1<<20 {
+		return false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	if agent == "omp" || agent == "pi" {
+		return bytes.Contains(data, []byte("// Created by: argos connect "+agent)) && bytes.Contains(data, []byte(`"tool_call"`))
+	}
+	return guard.HasClaudeHook(data)
+}

@@ -4,6 +4,7 @@ package guard
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,18 +15,33 @@ import (
 	"strings"
 	"time"
 
+	"github.com/altvoratech/argos/internal/check"
 	"github.com/altvoratech/argos/internal/config"
 	"github.com/altvoratech/argos/internal/policy"
 )
 
 // Event is what an agent sends, in the format of the hooks of Claude Code.
 type Event struct {
+	Scope   string          `json:"-"` // Set by the launcher, never by the event payload.
 	Name    string          `json:"hook_event_name"`
+	Adapter string          `json:"argos_adapter,omitempty"`
 	Session string          `json:"session_id"`
+	Agent   string          `json:"agent_id"`
+	Source  string          `json:"source"`
 	Cwd     string          `json:"cwd"`
 	Tool    string          `json:"tool_name"`
 	Input   json.RawMessage `json:"tool_input"`
+	Result  json.RawMessage `json:"tool_response"`
+	Failed  bool            `json:"is_error"`
 	Prompt  string          `json:"prompt"`
+}
+
+// Label identifies the connection, independently of where its rules live.
+func (event *Event) Label() string {
+	if event.Scope == "global" || event.Scope == "project" {
+		return "Argos [" + event.Scope + "]"
+	}
+	return "Argos"
 }
 
 // Answer has the same format. The zero value lets the agent follow its own rules.
@@ -35,10 +51,17 @@ type Answer struct {
 
 // Specific is the part of an answer that depends on the event.
 type Specific struct {
-	Event    string `json:"hookEventName"`
-	Decision string `json:"permissionDecision,omitempty"`
-	Reason   string `json:"permissionDecisionReason,omitempty"`
-	Context  string `json:"additionalContext,omitempty"`
+	Event    string       `json:"hookEventName"`
+	Decision string       `json:"permissionDecision,omitempty"`
+	Reason   string       `json:"permissionDecisionReason,omitempty"`
+	Context  string       `json:"additionalContext,omitempty"`
+	Create   *createScope `json:"argosCreate,omitempty"`
+}
+
+type createScope struct {
+	ID     string `json:"id"`
+	Rule   string `json:"rule"`
+	Folder string `json:"folder"`
 }
 
 // Handle answers one event. An error means that the action was not verified.
@@ -52,6 +75,13 @@ func Handle(ctx context.Context, store Store, event Event) (Answer, error) {
 		return Answer{&Specific{Event: event.Name, Context: "The user asked for no changes. Argos refuses edits, deletions and commits until the user asks for them in another message."}}, nil
 	case "Stop":
 		return Answer{}, store.stopped(event.Session)
+	case "PostToolUse":
+		return Answer{}, store.recordSkill(event)
+	case "SessionStart", "SessionEnd":
+		if event.Name == "SessionEnd" || event.Source == "compact" {
+			return Answer{}, store.endSkills(event)
+		}
+		return Answer{}, nil
 	case "PreToolUse":
 	default:
 		return Answer{}, nil
@@ -63,20 +93,38 @@ func Handle(ctx context.Context, store Store, event Event) (Answer, error) {
 	if call.ReadOnly, err = store.readOnly(event.Session, event.Cwd); err != nil {
 		return Answer{}, err
 	}
+	var required requirements
+	var creates []policy.Create
 	found := policy.Evaluate(ctx, call, policy.Rules{Own: store.own(), Project: func(root string) (*policy.Project, error) {
-		return project(store, root)
+		p, err := project(store, root, &required)
+		if p != nil && root == event.Cwd {
+			creates = p.Create
+		}
+		return p, err
 	}})
+	if len(required) > 0 && (len(found) == 0 || found[0].Outcome != policy.Deny) {
+		// An action may touch projects with different policies. A strict
+		// requirement still wins; a prompt must not hide other concerns.
+		for _, issue := range store.checkSkills(event, required) {
+			if issue.Outcome == policy.Deny {
+				found = []policy.Finding{issue}
+				break
+			}
+			found = append(found, issue)
+		}
+	}
 	if len(found) == 0 {
 		return Answer{}, nil
 	}
 	// The strongest comes first, and the weaker ones only matter after it is solved.
 	strongest := found[0].Outcome
+	label := event.Label()
 	var reasons []string
 	for _, f := range found {
 		if f.Outcome != strongest || len(reasons) == 4 {
 			break
 		}
-		reason := fmt.Sprintf("Argos (%s): %s", f.Rule, f.Reason)
+		reason := fmt.Sprintf("%s (%s): %s", label, f.Rule, check.Clean(f.Reason))
 		if f.Detail != "" {
 			reason += " [" + brief(f.Detail) + "]"
 		}
@@ -84,18 +132,46 @@ func Handle(ctx context.Context, store Store, event Event) (Answer, error) {
 			reasons = append(reasons, reason)
 		}
 	}
-	return Answer{&Specific{Event: event.Name, Decision: string(strongest), Reason: strings.Join(reasons, "\n")}}, nil
+	reply := &Specific{Event: event.Name, Decision: string(strongest), Reason: strings.Join(reasons, "\n")}
+	// Only OMP can offer an in-memory grant. Never infer eligibility from
+	// the displayed reasons: they can be truncated or supplied by the project.
+	if event.Adapter == "omp" && strongest == policy.Ask && len(found) == 1 &&
+		call.Tool == "write" && len(call.Writes) == 1 && call.Cwd == event.Cwd {
+		reply.Create = creationScope(call.Cwd, found[0], creates)
+	}
+	return Answer{reply}, nil
+}
+
+// Bind the grant to the actual directory and the complete matching rule.
+// Re-evaluating the policy on every write catches other restrictions first.
+func creationScope(root string, f policy.Finding, rules []policy.Create) *createScope {
+	for _, rule := range rules {
+		if f.Rule != "create/"+rule.Name {
+			continue
+		}
+		folder := filepath.Dir(f.Detail)
+		if !filepath.IsLocal(f.Detail) || filepath.Join(root, f.Detail) != f.Path ||
+			brief(f.Detail) != f.Detail {
+			return nil
+		}
+		key, err := json.Marshal([]any{root, folder, rule})
+		if err != nil {
+			return nil
+		}
+		return &createScope{ID: fmt.Sprintf("%x", sha256.Sum256(key)), Rule: f.Rule, Folder: folder}
+	}
+	return nil
 }
 
 func brief(text string) string {
-	runes := []rune(strings.Join(strings.Fields(text), " "))
+	runes := []rune(strings.Join(strings.Fields(check.Clean(text)), " "))
 	if len(runes) > 200 {
 		return string(runes[:200]) + "…"
 	}
 	return string(runes)
 }
 
-func project(store Store, root string) (*policy.Project, error) {
+func project(store Store, root string, required *requirements) (*policy.Project, error) {
 	file := filepath.Join(root, config.FileName)
 	if _, err := os.Stat(file); errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -108,6 +184,9 @@ func project(store Store, root string) (*policy.Project, error) {
 		return nil, nil
 	}
 	p := &policy.Project{AllowScripts: c.Guard.AllowScripts}
+	if s := c.Guard.Skills; s != nil && s.Enabled {
+		p.SkillCheck = required.collect(root, s)
+	}
 	for _, r := range c.Guard.Create {
 		allowed, err := store.allowed(root, "create/"+r.Name)
 		if err != nil {

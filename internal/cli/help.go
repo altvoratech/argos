@@ -1,41 +1,77 @@
 package cli
 
-import _ "embed"
+import (
+	_ "embed"
+	"fmt"
+	"strings"
+)
 
 //go:embed argos.toml
 var template string
 
-const usage = `Argos — protects your project: what is running and what enters the repository.
+func helpWord(word string) bool {
+	return word == "help" || word == "--help" || word == "-h"
+}
+
+// Resolve help without loading a project or starting the requested command.
+func showHelp(topic []string) error {
+	if len(topic) == 0 {
+		fmt.Println(usage)
+		return nil
+	}
+	if len(topic) == 1 && helpWord(topic[0]) {
+		fmt.Println(commandHelp["help"])
+		return nil
+	}
+	key := strings.Join(topic, " ")
+	text, ok := commandHelp[key]
+	if !ok {
+		return fmt.Errorf("unknown help topic %q. See: argos help", key)
+	}
+	fmt.Println(text)
+	return nil
+}
+
+const usage = `Argos — project rules for Git and connected coding agents.
 
 First use, at the root of the project:
   argos init        Creates argos.toml, which says what to protect.
-  argos check       Measures everything once.
+  argos doctor      Checks the installation and project requirements.
+  argos verify      Checks staged changes against your rules.
 
 Usage: argos <command> [options]
 
   init              Creates the configuration.
+  setup [section]   Guides you through skills, Souei, agents, Git hooks and CI.
+  skill             Generates the Argos skill or lists project skills.
+  update            Refreshes only the Argos-generated SKILL.md.
+  help [command]    Explains a command or skill action without running it.
   validate          Checks the configuration and the variables it uses.
-  check [name...]   Measures once and exits with 0 ok, 1 warning, 2 critical, 3 unknown.
-  watch [name...]   Keeps measuring and warns when a problem starts, gets worse or ends.
-  episodes          Shows the past problems: how long, who was writing, what came back.
+  doctor            Checks the installation and project requirements without writing.
   verify [rule...]  Checks what is about to be committed or pushed: secrets and
                     the rules of the project. For Git hooks and CI.
-  impact [file...]  Shows which pages and areas a change touches, with the path.
-  context [session] Measures what filled the context window of a coding agent.
-  requests [word...] Lists what you asked agents in this project and what they did.
-
-  judge [session]   Asks another model whether an agent did what you asked.
+  impact [file...]  Shows which pages and areas a change touches using Souei.
 
 Before an agent acts, once it is connected:
-  connect AGENT     Makes claude or omp ask Argos before each action.
+  setup --user      Opt in to agent hooks across projects for this user.
+  connect AGENT     Connects claude, omp or pi in this project by default.
+  uninstall         Removes matching agent hooks, not the CLI. Choose a scope.
   allow [rule]      Lets agents create files in a protected folder for a while.
   readonly on|off   Closes the project for changes by agents.
   guard             Answers the agent. Connected agents run it.
 
-Argos does not stop programs, change databases or edit your files. What it can
-refuse is a commit, a push and an action of an agent that you connected.
+You decide the project's rules. The guide is optional and grants no permissions.
+Only hooks you install can stop a commit, push or connected agent action.
 
-Help for a command: argos help check  or  argos check --help
+Other tools: monitoring and session analysis
+  check [name...]   Measures once and exits with 0 ok, 1 warning, 2 critical, 3 unknown.
+  watch [name...]   Keeps measuring and warns when a problem starts, gets worse or ends.
+  episodes          Shows past problems: how long, who was writing, what came back.
+  context [session] Measures what filled the context window of a coding agent.
+  requests [word...] Lists what you asked agents in this project and what they did.
+  judge [session]   Asks another model whether an agent did what you asked.
+
+Help: argos help verify  |  argos setup --help  |  argos help skill list
 Version: argos --version`
 
 const commonOptions = `
@@ -45,16 +81,174 @@ const commonOptions = `
   -h, --help      Shows this help.`
 
 var commandHelp = map[string]string{
-	"init": `Usage: argos init [--user]
+	"help": `Usage: argos help [command [action]]
+       argos <command> --help
+       argos skill <action> -h
+
+Shows help without reading or changing the project.
+
+Examples:
+  argos help init
+  argos help skill preview
+  argos help update
+  argos help guard`,
+
+	"update": `Usage: argos update
+
+Refreshes .agents/skills/argos/SKILL.md from the project's argos.toml and
+the installed Argos template. Equivalent to argos skill update.
+
+Only an existing, unedited Argos guide can be updated. No package downloads,
+configuration changes, hook changes or Git operations.
+
+  argos skill preview   Print the proposed document without writing.
+  argos skill init      Create the guide if you want one.
+  argos skill check     Check whether it matches the current configuration.`,
+
+	"setup": `Usage: argos setup [skills|souei|agents|hooks|ci]
+       argos setup --user
+
+Shows the project and suggested source patterns. Press Enter to keep defaults
+or type q to cancel. Nothing is written until you approve the proposed changes.
+With no section, visits available project sections. Only --user opens the
+separate all-projects agent setup. Installing the CLI never connects agents.
+
+  skills   Generate or refresh the guide and choose skill read requirements.
+  souei    Enable or disable structure checks without installing packages.
+  agents   Add project hooks for Claude Code, Oh My Pi or Pi.
+  hooks    Install Git commit-msg and pre-push checks.
+  ci       Create a GitHub Actions workflow for a locked npm project.
+
+Example: argos setup skills`,
+
+	"setup --user": `Usage: argos setup --user
+
+Install or refresh agent hooks for ALL projects of the current user.
+Choose each agent separately. Enter means no. Check the file preview before
+confirming. No Git repository, project configuration or package is required.
+Use a permanent native or global installation. No project files are changed.
+See also: argos doctor --user, argos uninstall --user.`,
+
+	"uninstall": `Usage: argos uninstall --user|--project [claude|omp|pi]
+
+Remove matching Argos agent integrations after preview and confirmation.
+Choose exactly one scope: --user affects all projects for this account;
+--project affects this Git checkout only. Without a name, choose agents
+individually. Edited integrations require manual review. Does not remove
+the CLI, argos.toml, skills or Git hooks. Restart the selected agents.`,
+
+	"setup hooks": `Usage: argos setup hooks
+
+Proposes executable commit-msg and pre-push hooks in Git's active project
+directory. Never changes core.hooksPath or replaces custom or disabled hooks.
+Use a permanent installation. With Husky, add the checks to your own scripts.
+Run argos doctor to inspect the result.`,
+
+	"setup ci": `Usage: argos setup ci
+
+Proposes .github/workflows/argos.yml for branch pushes and pull requests.
+Requires @altvoratech/argos in devDependencies and an npm lockfile (v2/v3).
+Lock @altvoratech/souei too if your checks use it. Does not install packages
+or replace customized workflows. For existing CI: argos verify --range A..B.`,
+
+	"setup skills": `Usage: argos setup skills
+
+Choose whether to check skill reads, ask or deny when a read is missing,
+and which writes need the Argos guide: source, all files or custom patterns.
+Example: src/**, tests/*.go. Other rules retain their own file patterns.
+Skill checks need a connected agent. See: argos setup agents`,
+
+	"setup souei": `Usage: argos setup souei
+
+Choose whether to enable verify.structure. Does not install or remove Souei.
+Existing reach and variables rules are independent of this setting.`,
+
+	"setup agents": `Usage: argos setup agents
+
+Choose Claude Code, Oh My Pi or Pi for this Git project. Skips agents with
+user hooks to avoid duplicate prompts. If both scopes exist, offers to remove
+the project hook and keep the global hook and project rules. Adds missing
+Claude hooks without replacing other settings. Can update previous unmodified
+Argos extensions. Conflicting or edited Argos hooks stop setup.
+Restart your agent after confirmation.
+OMP loads the TypeScript extension itself. A native Argos installation needs
+no package.json or node_modules in the project.`,
+
+	"init": `Usage: argos init [--skill [--guard-skills]] [--souei]
+       argos init --setup
+       argos init --user
 
 Creates argos.toml in the current folder. It never replaces an existing one.
+A plain init offers guided setup in a terminal. Scripts get the plain template.
+For an existing project, use argos setup.
 
-  --user   Creates ~/.config/argos/argos.toml, to watch the machine instead of a project.`,
+  --setup   Start guided setup directly. Use this option alone.
+  --guard-skills  With --skill, check the Argos guide before source writes
+                  and ask you if unread. Does not connect agents.
+
+  --user    Creates ~/.config/argos/argos.toml, to watch the machine instead of a project.
+  --skill   Also creates .agents/skills/argos/SKILL.md. Does not enable enforcement.
+  --souei   Enables structure checks in this project. Off by default.
+            Install Souei separately: npm install --save-dev @altvoratech/souei`,
+
+	"skill": `Usage: argos skill init|preview|update|check
+       argos skill list [--json]
+
+Uses the project's argos.toml, not the user configuration. No Git installation,
+agent connection or network access is needed.
+
+  init      Creates .agents/skills/argos/SKILL.md without replacing a skill.
+  preview   Prints the generated Markdown without writing it.
+  update    Refreshes a generated skill. Refuses manual or edited files.
+  check     Exits with 0 if current, 1 if missing, outdated or edited, 3 on error.
+  list      Lists skills in .agents/skills and .claude/skills by name and path.
+            Works without argos.toml. Use --json for an array of entries.
+
+Generating a skill does not connect agents or enable guard rules.
+For details: argos help skill <action>  or  argos skill <action> --help`,
+
+	"skill init": `Usage: argos skill init
+
+Creates .agents/skills/argos/SKILL.md from the project's argos.toml.
+Does not replace another guide, change rules or connect an agent.
+For a new project without argos.toml: argos init --skill`,
+
+	"skill preview": `Usage: argos skill preview
+
+Prints the Markdown Argos would generate for this project. Writes nothing.
+Compare it with your own guide before deciding whether to update.`,
+
+	"skill update": `Usage: argos skill update
+
+Same as argos update. Refreshes only an existing, unedited Argos-generated
+.agents/skills/argos/SKILL.md. Preview first with argos skill preview.`,
+
+	"skill check": `Usage: argos skill check
+
+Compares .agents/skills/argos/SKILL.md with the generated guide without writing.
+Exit codes: 0 current, 1 missing, outdated or edited, 3 configuration or I/O error.
+Use argos skill preview to see the proposed text.`,
+
+	"skill list": `Usage: argos skill list [--json]
+
+Lists local skills in .agents/skills and .claude/skills without running them.
+Project copies in .agents take precedence. No argos.toml is needed.
+
+  --json   Print an array of objects with name and path.`,
 
 	"validate": `Usage: argos validate [--config FILE]
 
 Reports unknown keys, invalid limits and variables that are not set.
 It does not connect to anything.`,
+
+	"doctor": `Usage: argos doctor [--config FILE] [--state DIR]
+       argos doctor --user
+
+Use --user to inspect agent connections without requiring argos.toml.
+
+Checks Argos, the configuration, state directory, tools and agent integrations.
+It does not run sensors, contact services or change files. Missing requirements
+exit with 3. Optional tools are reported separately.`,
 
 	"verify": `Usage: argos verify [options] [rule...]
 
@@ -67,12 +261,13 @@ Git, so edits left out of the commit do not interfere.
                    Argos-Allow: together/tokens - only a comment changed
   --push           The commits of a push. Reads the input of a pre-push hook.
   --range A..B     The commits after A up to B. For CI.
+                   A full all-zero base checks history from the first commit.
   --all            Everything in the index, including what was already there.
                    To review a project or before adopting a rule.
   --config FILE    Default: argos.toml of the repository.
   --json           Prints JSON for scripts and agents.
 
-The rules structure, reach and variables use the maps of Souei:
+Only the optional rules structure, reach and variables use the maps of Souei:
   npm install --save-dev @altvoratech/souei
 
 Rules of the kind target only run when named, before something dangerous:
@@ -150,15 +345,23 @@ Examples:
   argos judge --model gpt-6.3-astra --last 5
   argos judge 01a2af98 --with claude --model sonnet`,
 
-	"connect": `Usage: argos connect claude|omp [--user]
+	"connect": `Usage: argos connect claude|omp|pi [--user]
 
-Creates the file that makes the agent ask Argos before each action, in this
-project or, with --user, in all of them: .claude/settings.json for Claude Code
-and .omp/extensions/argos.ts for Oh My Pi. It never changes a file that exists:
-it shows what to add. argos must be in the PATH. Without it, a connected agent
-does nothing.
+Without --user creates a new hook in this project only: .claude/settings.json,
+.omp/extensions/argos.ts or .pi/extensions/argos.ts. Never replaces an existing
+project file. For a guided project merge, run argos setup agents.
+With --user previews installation or refresh for ALL projects of this user.
+Only confirmation saves changes. Use a permanent native or global installation.
 
-To disconnect, remove the file.`,
+OMP loads .omp/extensions/argos.ts from the directory where you start it.
+With a native Argos binary the project needs no Node.js packages. A project
+npm installation needs its own dependencies installed before starting OMP.
+Run argos setup agents to update the project's unmodified OMP gate.
+For a single write under a create rule, OMP can remember your approval
+for that rule and folder until the session ends or context is reset.
+Other prompts apply to one action only.
+
+To disconnect, run argos uninstall --project or argos uninstall --user.`,
 
 	"allow": `Usage: argos allow [rule] [--for 2h] [--end]
 
@@ -182,11 +385,17 @@ you open it. Only a person can run "off".
 Without this command, a message such as "do not change anything" already closes
 the session in which it was sent, until your next message.`,
 
-	"guard": `Usage: argos guard
+	"guard": `Usage: argos guard [--scope=global|project]
 
 Reads one event of an agent from its input, in the format of the hooks of
 Claude Code, and answers whether the action goes on, asks you or is refused.
-Connected agents run it. To connect one: argos connect claude`,
+Connected agents run it. To connect one: argos connect claude
+Generated hooks set --scope to label the connection in denials and approval
+requests. Both scopes enforce project rules. It does not grant permission.
+
+With [guard.skills] enabled, on_missing = "ask" lets you decide on a single
+action when the agent has no current read. Choose "deny" to require a read.
+Neither option permits an agent to change its own permissions.`,
 
 	"impact": `Usage: argos impact [options] [file...]
 

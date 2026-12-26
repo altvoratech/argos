@@ -149,6 +149,24 @@ func TestVerifySecrets(t *testing.T) {
 	r.expect(r.broken(), "secrets/github-pat b.js:1")
 }
 
+func TestVerifyInitialRangeIncludesRootCommit(t *testing.T) {
+	r := newRepo(t, `[[verify.forbid]]
+name = "original"
+files = ["argos.toml"]
+pattern = "^version=1$"
+message = "Use the new format."`)
+	r.write("notes", "clean\n")
+	r.git("commit", "-qm", "new tip")
+	r.expect(r.broken("--range", "HEAD^..HEAD"))
+	for _, size := range []int{40, 64} {
+		zero := strings.Repeat("0", size)
+		r.expect(r.broken("--range", zero+"..HEAD"), "forbid/original argos.toml:1")
+		if _, err := output(t, "verify", "--range", zero+"..--all"); err == nil || errors.As(err, new(Status)) {
+			t.Errorf("accepted an option in place of a tip: %v", err)
+		}
+	}
+}
+
 func TestVerifyEveryCommitOfAPush(t *testing.T) {
 	r := newRepo(t, "")
 	base := r.git("rev-parse", "HEAD")

@@ -3,6 +3,44 @@
 version = 1
 # name = "my-project"        # Default: the name of this folder.
 
+# Rules for what enters the repository. Run by: argos verify
+[verify]
+# secrets = true
+# structure = true            # Optional: npm install --save-dev @altvoratech/souei
+# links = true                # Links to files that do not exist, in Markdown.
+# root = ["*.md", "*.json", "*.toml", ".*", "src/", "docs/"]
+
+# [[verify.forbid]]
+# name = "no-debugger"
+# files = ["src/**/*.ts"]
+# pattern = '\bdebugger\b'
+# message = "Remove it before committing."
+
+# [[verify.command]]
+# name = "tests"
+# run = "npm test"
+# on = ["push"]
+
+# Rules for connected agents. See: argos help connect
+# [[guard.create]]
+# name = "services"
+# files = ["src/services/**"]
+# message = "Reuse a service that exists."
+
+# [guard.skills]
+# enabled = true
+# on_missing = "ask"          # Ask you for this action, or "deny" until read.
+# on_compact = "invalidate"
+# max_age = "2h"
+# max_uses = 20
+#
+# [[guard.skills.require]]
+# name = "database"
+# files = ["src/db/**"]
+# skills = ["drizzle"]
+# on = ["write"]
+
+# Optional monitoring: used by argos check and argos watch, not by argos verify.
 [notify]
 desktop = false              # Uses notify-send, on Linux.
 # webhook_env = "ARGOS_WEBHOOK"
@@ -26,29 +64,6 @@ path = "/"
 # url_env = "DATABASE_URL"
 # table = "job_runs"
 # kind = "kind"
-
-# Rules for what enters the repository. Run by: argos verify
-[verify]
-# secrets = true
-# links = true                # Links to files that do not exist, in Markdown.
-# root = ["*.md", "*.json", "*.toml", ".*", "src/", "docs/"]
-
-# [[verify.forbid]]
-# name = "no-debugger"
-# files = ["src/**/*.ts"]
-# pattern = '\bdebugger\b'
-# message = "Remove it before committing."
-
-# [[verify.command]]
-# name = "tests"
-# run = "npm test"
-# on = ["push"]
-
-# Rules for connected agents. See: argos help connect
-# [[guard.create]]
-# name = "services"
-# files = ["src/services/**"]
-# message = "Reuse a service that exists."
 
 # [judge]
 # model = "gpt-6.3-astra"     # Who judges, in: argos judge

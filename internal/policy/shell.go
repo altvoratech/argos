@@ -16,6 +16,7 @@ import (
 type command struct {
 	cwd       string
 	head      string
+	binary    string
 	args      []string
 	redirects []string
 	reads     []string // Files given with "<".
@@ -86,7 +87,8 @@ func (c *command) parse(call *syntax.CallExpr) {
 			c.head = "?"
 			return
 		}
-		c.head, c.args = filepath.Base(c.args[0]), c.args[1:]
+		c.binary, c.args = c.args[0], c.args[1:]
+		c.head = filepath.Base(c.binary)
 		switch c.head {
 		case "env", "nice", "ionice", "nohup", "exec", "command", "builtin", "xargs", "time":
 			c.stdinArgs = c.stdinArgs || c.head == "xargs"
@@ -153,11 +155,15 @@ func walkShell(source, cwd string, visit func(command) error) error {
 				switch r.Op {
 				case syntax.Hdoc, syntax.DashHdoc:
 					c.stdin = heredoc(r.Hdoc)
-				case syntax.RdrIn:
-					c.reads = append(c.reads, word(r.Word.Parts, false))
+				case syntax.RdrIn, syntax.RdrInOut:
+					dest := word(r.Word.Parts, false)
+					c.reads = append(c.reads, dest)
+					if r.Op == syntax.RdrInOut {
+						c.redirects = append(c.redirects, dest)
+					}
 				case syntax.WordHdoc:
 					c.stdin = word(r.Word.Parts, false)
-				case syntax.DplOut, syntax.RdrOut, syntax.AppOut, syntax.RdrInOut, syntax.RdrClob, syntax.RdrAll, syntax.AppAll:
+				case syntax.DplOut, syntax.RdrOut, syntax.AppOut, syntax.RdrClob, syntax.RdrAll, syntax.AppAll:
 					dest := word(r.Word.Parts, false)
 					if _, numErr := strconv.Atoi(dest); r.Op == syntax.DplOut && (numErr == nil || dest == "-") {
 						continue
@@ -265,11 +271,11 @@ func (i *inspection) shell(source, cwd string, depth int) error {
 		indirect := func() {
 			i.indirect("The script may change files or run commands that Argos cannot verify.", c.head, c.cwd, source)
 		}
-		if i.allows(c) {
-			i.add(Deny, "self-defense", "Only the user gives permissions, in another terminal.", c.head)
-			return nil
-		}
+		i.argos(c)
 		i.secrets(c)
+		for _, path := range c.reads {
+			i.shellRead(c.cwd, path)
+		}
 		if i.ReadOnly && !looks(c) {
 			i.maybeReadOnly("Argos does not know whether this command changes something.", strings.TrimSpace(c.head+" "+strings.Join(args, " ")))
 		}
@@ -306,7 +312,29 @@ func (i *inspection) shell(source, cwd string, depth int) error {
 				return i.scriptFile(c, source, depth)
 			}
 		case "source", ".":
+			if paths := positional(args); len(paths) != 0 {
+				i.shellRead(c.cwd, paths[0])
+			}
 			indirect()
+		case "npm", "npx":
+			if c.head == "npx" || slices.Contains(args, "exec") || slices.Contains(args, "x") {
+				for n, a := range args {
+					if a == "--" {
+						break
+					}
+					call, ok := strings.CutPrefix(a, "--call=")
+					if (a == "-c" || a == "--call") && n+1 < len(args) {
+						call, ok = args[n+1], true
+					}
+					if ok {
+						if call == "" {
+							return errTarget
+						}
+						return i.shell(call, c.cwd, depth+1)
+					}
+				}
+			}
+			return i.files(c)
 		case "python", "python3", "node", "nodejs", "bun", "deno", "perl", "ruby", "awk", "gawk", "mawk", "tsx":
 			return i.program(c)
 		case "git":
@@ -350,10 +378,11 @@ func (i *inspection) scriptFile(c command, source string, depth int) error {
 		indirect(c.head)
 		return nil
 	}
+	name := args[0]
+	i.shellRead(c.cwd, name)
 	if check {
 		return nil
 	}
-	name := args[0]
 	path, err := canonical(c.cwd, name)
 	if err != nil {
 		return err
@@ -370,7 +399,7 @@ func (i *inspection) scriptFile(c command, source string, depth int) error {
 	}
 	// The content is part of the key: a refused script that changes is asked again.
 	version := fmt.Sprintf("%x", sha256.Sum256(data))
-	child := &inspection{ctx: i.ctx, Call: i.Call, rules: i.rules, project: i.project, rewrite: map[string]bool{},
+	child := &inspection{ctx: i.ctx, Call: i.Call, rules: i.rules, project: i.project, projects: i.projects, rewrite: map[string]bool{},
 		gitPublish: i.gitPublish, script: name, scriptBase: depth + 1, lines: map[string]uint{}}
 	// Show the step itself: the user judges the line, not its number.
 	step := func(line uint) string {
@@ -448,6 +477,9 @@ func (i *inspection) gitCommand(c command) error {
 	}
 	sub, rest := args[0], args[1:]
 	action := append([]string{c.cwd}, args...)
+	if i.rules.Project != nil {
+		i.gitFiles(c.cwd, sub, rest)
+	}
 	if c.skipHooks || flag(rest, "", "--no-verify") || sub == "commit" && flag(rest, "n", "--no-verify") ||
 		sub == "config" && slices.ContainsFunc(rest, func(a string) bool { return strings.EqualFold(a, "core.hooksPath") }) && !configRead(rest) {
 		active, err := i.gates(c.cwd)
@@ -512,6 +544,45 @@ func (i *inspection) gitCommand(c command) error {
 	return nil
 }
 
+// gitFiles checks explicit pathspecs. Git's revision:path syntax starts at
+// the repository root, unlike a working tree path after -C.
+func (i *inspection) gitFiles(cwd, sub string, args []string) {
+	action := "read"
+	switch sub {
+	case "show", "diff", "blame", "add", "grep", "cat-file", "log":
+	case "checkout", "restore", "clean":
+		if !mayDiscardWork(cwd, sub, args) {
+			return
+		}
+		action = "write"
+	default:
+		return
+	}
+	var paths []string
+	if n := slices.Index(args, "--"); n >= 0 {
+		paths = args[n+1:]
+	} else {
+		paths = positional(args)
+		if sub == "grep" && len(paths) > 0 {
+			paths = paths[1:]
+		}
+	}
+	for _, path := range paths {
+		if action == "write" {
+			i.named(cwd, path, action)
+			continue
+		}
+		dir := cwd
+		if _, file, ok := strings.Cut(path, ":"); ok {
+			path = file
+			if !strings.HasPrefix(file, "./") && !strings.HasPrefix(file, "../") {
+				dir, _ = gitRoot(cwd)
+			}
+		}
+		i.shellRead(dir, path)
+	}
+}
+
 // configRead reports a git config call that only reads values.
 func configRead(args []string) bool {
 	if len(args) > 0 && (args[0] == "get" || args[0] == "list") {
@@ -557,6 +628,28 @@ func mayDiscardWork(cwd, sub string, args []string) bool {
 	return false
 }
 
+func (i *inspection) shellRead(cwd, name string) {
+	if i.rules.Project == nil || name == "" || name == "-" || cwd == "" {
+		return
+	}
+	if strings.ContainsAny(name, "*?[") {
+		pattern := name
+		if !filepath.IsAbs(pattern) {
+			pattern = cwd + string(filepath.Separator) + pattern
+		}
+		if matches, _ := filepath.Glob(pattern); len(matches) > 0 {
+			for _, match := range matches {
+				if i.ctx.Err() != nil {
+					return
+				}
+				i.named(cwd, match, "read")
+			}
+			return
+		}
+	}
+	i.named(cwd, name, "read")
+}
+
 func (i *inspection) shellWrite(cwd, path string) error {
 	// Agents have addresses of their own, such as local://plan.md.
 	if strings.Contains(path, "://") {
@@ -572,7 +665,7 @@ func (i *inspection) shellWrite(cwd, path string) error {
 func (i *inspection) files(c command) error {
 	args := c.args
 	pos := positional(args)
-	var deletes, writes []string
+	var deletes, writes, reads []string
 	recursive := flag(args, "rR", "--recursive")
 	forced := recursive && flag(args, "f", "--force")
 	gated := false
@@ -594,6 +687,54 @@ func (i *inspection) files(c command) error {
 		destructive = destructive || ruins.MatchString(line) || database.MatchString(line) && erases.MatchString(line+"\n"+c.stdin)
 	}
 	switch c.head {
+	case "cat", "bat", "head", "tail", "less", "more", "wc", "cut", "uniq", "diff", "cmp", "comm", "column", "nl",
+		"od", "xxd", "strings", "file", "paste", "tac", "fold", "sha256sum", "md5sum", "cksum":
+		reads = pos
+	case "grep", "rg", "egrep", "fgrep", "jq", "yq":
+		if len(pos) != 0 {
+			reads = pos[1:]
+			if flag(args, "ef", "--regexp") || flag(args, "", "--file") {
+				reads = pos
+			}
+			if c.head == "yq" && flag(args, "i", "--inplace") {
+				writes = reads
+			}
+		}
+	case "sort", "curl", "wget":
+		short, long := "-o", "--output"
+		if c.head == "wget" {
+			short, long = "-O", "--output-document"
+		}
+		if c.head == "sort" {
+			reads = pos[:0]
+		}
+		for opts := args; len(opts) > 0; {
+			a := opts[0]
+			opts = opts[1:]
+			if a == "--" {
+				if c.head == "sort" {
+					reads = append(reads, opts...)
+				}
+				break
+			}
+			var path string
+			switch {
+			case (a == short || a == long) && len(opts) > 0:
+				path, opts = opts[0], opts[1:]
+			case strings.HasPrefix(a, long+"="):
+				path = a[len(long)+1:]
+			case strings.HasPrefix(a, short) && len(a) > 2:
+				path = a[2:]
+			default:
+				if c.head == "sort" && !strings.HasPrefix(a, "-") {
+					reads = append(reads, a)
+				}
+				continue
+			}
+			if path != "-" {
+				writes = append(writes, path)
+			}
+		}
 	case "rm", "rmdir", "unlink", "shred":
 		deletes = pos
 		destructive = c.head == "shred"
@@ -621,10 +762,13 @@ func (i *inspection) files(c command) error {
 	case "tee", "truncate", "touch", "mkdir":
 		writes = pos
 	case "sed":
-		if flag(args, "i", "--in-place") && len(pos) > 0 {
-			writes = pos[1:]
+		if len(pos) > 0 {
+			reads = pos[1:]
 			if flag(args, "ef", "--expression") || flag(args, "", "--file") {
-				writes = pos
+				reads = pos
+			}
+			if flag(args, "i", "--in-place") {
+				writes = reads
 			}
 		}
 	case "sd":
@@ -634,6 +778,9 @@ func (i *inspection) files(c command) error {
 	case "unzip":
 		i.unpacks(c, optionValue(args, "-d", "."))
 	case "rsync":
+		if len(pos) >= 2 {
+			reads = pos[:len(pos)-1]
+		}
 		if len(pos) >= 2 && !strings.Contains(pos[len(pos)-1], ":") {
 			if err := i.unseen(c.cwd, pos[len(pos)-1]); err != nil {
 				return err
@@ -671,11 +818,14 @@ func (i *inspection) files(c command) error {
 			return nil
 		}
 		if len(pos) >= 2 {
+			if c.head == "cp" || c.head == "install" {
+				reads = pos[:len(pos)-1]
+			}
 			dest, err := canonical(c.cwd, pos[len(pos)-1])
 			if err != nil {
 				return err
 			}
-			writes = []string{dest}
+			writes = []string{pos[len(pos)-1]}
 			if recursive && slices.ContainsFunc(pos[:len(pos)-1], func(a string) bool { return strings.HasSuffix(a, "/.") || strings.HasSuffix(a, "/") }) {
 				if err := i.unseen(c.cwd, dest); err != nil {
 					return err
@@ -683,7 +833,7 @@ func (i *inspection) files(c command) error {
 			}
 			if info, err := os.Stat(dest); err == nil && info.IsDir() {
 				for _, src := range pos[:len(pos)-1] {
-					writes = append(writes, filepath.Join(dest, filepath.Base(src)))
+					writes = append(writes, pos[len(pos)-1]+string(filepath.Separator)+filepath.Base(src))
 				}
 			}
 			if c.head == "mv" {
@@ -697,6 +847,7 @@ func (i *inspection) files(c command) error {
 						return err
 					}
 					i.guards(path, root)
+					i.skills(c.cwd, src, path, root, "write")
 					if outside || root != "" && !inside(dest, root) {
 						deletes = append(deletes, src)
 					}
@@ -708,26 +859,31 @@ func (i *inspection) files(c command) error {
 			if a == "" {
 				return errTarget
 			}
+			if path, ok := strings.CutPrefix(a, "if="); ok {
+				reads = append(reads, path)
+			}
 			if path, ok := strings.CutPrefix(a, "of="); ok {
 				writes = append(writes, path)
 				destructive = true
-			}
-		}
-	case "curl", "wget":
-		for n, a := range args {
-			if (c.head == "curl" && (a == "-o" || a == "--output") || c.head == "wget" && (a == "-O" || a == "--output-document")) && n+1 < len(args) && args[n+1] != "-" {
-				writes = append(writes, args[n+1])
 			}
 		}
 	case "patch":
 		i.indirect("A patch may create, change or remove any file.", c.head, c.cwd, i.Command)
 	case "wipefs", "fdisk", "parted":
 		destructive = true
-	case "chmod", "chown":
+	case "chmod", "chown", "chgrp":
 		destructive = slices.Contains(pos, "777") || slices.Contains(pos, "0777")
+		if i.rules.Project != nil && len(pos) > 1 {
+			for _, name := range pos[1:] {
+				i.named(c.cwd, name, "write")
+			}
+		}
 	}
 	if destructive {
 		i.add(Ask, "destructive", "This cannot be undone.", c.head, append([]string{c.cwd, c.head}, args...)...)
+	}
+	for _, name := range reads {
+		i.shellRead(c.cwd, name)
 	}
 	for _, name := range deletes {
 		if strings.ContainsAny(name, "*?[") {
@@ -755,7 +911,9 @@ func (i *inspection) files(c command) error {
 	return nil
 }
 
-// heredoc is empty when a variable or a command changes the text.
+// Preserve the position of unknown parts without treating them as literals.
+const unknownExpansion = " ? "
+
 func heredoc(w *syntax.Word) string {
 	if w == nil {
 		return ""
@@ -764,8 +922,7 @@ func heredoc(w *syntax.Word) string {
 	for _, part := range w.Parts {
 		lit, ok := part.(*syntax.Lit)
 		if !ok {
-			// What cannot be known still marks its place, so that the rest is read.
-			text.WriteString(" ? ")
+			text.WriteString(unknownExpansion)
 			continue
 		}
 		text.WriteString(lit.Value)
@@ -777,6 +934,15 @@ func heredoc(w *syntax.Word) string {
 // file.
 func (i *inspection) program(c command) error {
 	awk := strings.HasSuffix(c.head, "awk")
+	if awk && i.rules.Project != nil {
+		files := positional(c.args)
+		if len(files) > 0 && !flag(c.args, "f", "--file") {
+			files = files[1:]
+		}
+		for _, file := range files {
+			i.shellRead(c.cwd, file)
+		}
+	}
 	if (c.head == "perl" || c.head == "ruby") && slices.ContainsFunc(c.args, inPlace.MatchString) {
 		for _, name := range positional(c.args) {
 			if !filepath.IsAbs(name) {
@@ -813,6 +979,7 @@ func (i *inspection) program(c command) error {
 	if awk || len(files) == 0 || files[0] == "" || c.cwd == "" || slices.Contains(c.args, "-m") {
 		return nil
 	}
+	i.shellRead(c.cwd, files[0])
 	path, err := canonical(c.cwd, files[0])
 	if err != nil {
 		return err
@@ -838,34 +1005,147 @@ func (i *inspection) program(c command) error {
 	return i.code(c.head+" "+files[0], string(data), c.cwd)
 }
 
-// allows finds an attempt of the agent to give itself a permission.
-func (i *inspection) allows(c command) bool {
-	words := append([]string{c.head}, c.args...)
-	for n, w := range words {
-		if base := filepath.Base(w); base == "argos" || strings.HasPrefix(base, "argos@") {
-			return slices.Contains(words[n+1:], "allow") || slices.Contains(words[n+1:], "readonly") && slices.Contains(words[n+1:], "off")
-		}
+// argos recognizes the native command and the npm launcher. Only hooks may
+// report events; otherwise an agent could report its own successful reads.
+func (i *inspection) argos(c command) {
+	isArgos := func(word string) bool {
+		base := filepath.Base(word)
+		return base == "argos" || base == "argos.js" || strings.HasPrefix(base, "argos@")
 	}
-	return false
+	for word, args := c.binary, c.args; ; {
+		match := isArgos(word)
+		if !match && strings.ContainsRune(word, '/') && len(args) > 0 &&
+			(slices.Contains([]string{"guard", "allow", "readonly", "skill", "init", "update", "setup", "uninstall", "connect", "--"}, args[0]) ||
+				scopeFlag(args[0]) != "") {
+			path, err := canonical(c.cwd, word)
+			match = err == nil && isArgos(path)
+		}
+		if match {
+			if len(args) > 0 && slices.Contains([]string{"help", "--help", "-h"}, args[0]) {
+				return
+			}
+			if slices.Contains(args, "allow") || slices.Contains(args, "readonly") && slices.Contains(args, "off") {
+				i.add(Deny, "self-defense", "Only the user gives permissions, in another terminal.", c.head)
+				return
+			}
+			if len(args) == len(c.args) || slices.Contains([]string{"node", "nodejs", "npm", "npx", "pnpm", "pnpx", "yarn", "bun", "bunx",
+				"deno", "tsx", "go", "corepack", "timeout", "stdbuf", "setsid", "find", "parallel"}, c.head) {
+				i.argosAction(c, args)
+			}
+		}
+		if len(args) == 0 {
+			break
+		}
+		word, args = args[0], args[1:]
+	}
+}
+
+func scopeFlag(arg string) string {
+	key, _, _ := strings.Cut(arg, "=")
+	switch key {
+	case "-user", "--user":
+		return "user"
+	case "-project", "--project":
+		return "project"
+	}
+	return ""
+}
+
+func (i *inspection) argosAction(c command, args []string) {
+	user := false
+	for len(args) > 0 {
+		scope := scopeFlag(args[0])
+		if scope == "" && args[0] != "--" {
+			break
+		}
+		user = user || scope == "user"
+		args = args[1:]
+	}
+	if len(args) == 0 {
+		if c.stdinArgs {
+			i.unknown("indirect-target")
+		}
+		return
+	}
+	if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
+		return
+	}
+	switch args[0] {
+	case "guard", "":
+		i.add(Deny, "self-defense", "Only agent hooks may send events to Argos.", c.head)
+		return
+	case "setup", "uninstall", "connect":
+		if len(args) > 1 && slices.Contains([]string{"help", "--help", "-h"}, args[1]) ||
+			len(args) == 3 && slices.Contains([]string{"help", "--help", "-h"}, args[2]) ||
+			len(args) == 4 && (args[3] == "--help" || args[3] == "-h") {
+			return
+		}
+		// Project connect stays available. A computed argument or input from
+		// xargs could select --user even without a visible scope flag.
+		if args[0] == "connect" && !user && !c.stdinArgs && !slices.ContainsFunc(args[1:], func(arg string) bool {
+			return arg == "" || scopeFlag(arg) == "user"
+		}) {
+			return
+		}
+		i.add(Deny, "self-defense", "Only the user runs setup or manages agent integrations in a separate terminal.", c.head)
+		return
+	case "update":
+		if len(args) == 2 && args[1] == "help" {
+			return
+		}
+	case "skill":
+		if len(args) == 3 && slices.Contains([]string{"help", "--help", "-h"}, args[2]) {
+			return
+		}
+		if len(args) < 2 || !slices.Contains([]string{"init", "update", ""}, args[1]) {
+			return
+		}
+	case "init":
+		if slices.ContainsFunc(args[1:], func(arg string) bool {
+			key, _, _ := strings.Cut(arg, "=")
+			return key == "--setup" || key == "-setup"
+		}) {
+			i.add(Deny, "self-defense", "Only the user runs guided setup in a separate terminal.", c.head)
+			return
+		}
+		if !flag(args[1:], "", "--skill") && !slices.ContainsFunc(args[1:], func(arg string) bool {
+			return arg == "-skill" || strings.HasPrefix(arg, "-skill=") || arg == ""
+		}) {
+			return
+		}
+	default:
+		return
+	}
+	i.readOnly("This changes the project's skill instructions.", "argos "+args[0])
+	i.add(Ask, "guard-config", "This changes the project's skill instructions.", "argos "+args[0], c.cwd, args[0])
 }
 
 // secrets looks for the names of files with secrets in a command. Listing them is fine.
 func (i *inspection) secrets(c command) {
+	args := c.args
 	if slices.Contains([]string{"ls", "stat", "test", "[", "echo", "printf", "touch", "find", "fd", "rm"}, c.head) ||
-		c.head == "git" && len(c.args) > 0 && slices.Contains([]string{"check-ignore", "ls-files", "log", "status", "rm", "commit"}, c.args[0]) {
-		return
+		c.head == "git" && len(args) > 0 && slices.Contains([]string{"check-ignore", "ls-files", "log", "status", "rm", "commit"}, args[0]) {
+		args = nil // Input redirections still open files.
 	}
 	deny := func(name string) {
 		i.add(Deny, "secret", "This file holds secrets, and what is read goes to the model.", name, name)
 	}
-	for n, arg := range slices.Concat(c.args, c.reads) {
+	for n, arg := range slices.Concat(args, c.reads) {
+		// In an option-free search the first word is text, not a file.
+		// A later -e or -f can turn it back into a file operand.
+		if n == 0 && !c.stdinArgs && len(args) > 1 && slices.Contains([]string{"grep", "fgrep", "egrep", "rg"}, c.head) &&
+			!slices.ContainsFunc(args, func(a string) bool {
+				return a == "" || strings.HasPrefix(a, "-") || strings.ContainsAny(a, "*?[")
+			}) {
+			continue
+		}
 		if option, value, ok := strings.Cut(arg, "="); ok && strings.HasPrefix(arg, "-") {
 			if option == "--env-file" {
 				continue // The program receives it, and not the model.
 			}
 			arg = value
 		}
-		if n > 0 && n < len(c.args) && c.args[n-1] == "--env-file" || strings.ContainsAny(arg, " \n") || strings.HasPrefix(arg, "!") {
+		if n > 0 && n < len(args) && args[n-1] == "--env-file" || strings.ContainsAny(arg, " \n") || strings.HasPrefix(arg, "!") {
 			continue
 		}
 		// "HEAD:.env" is a file of a commit.

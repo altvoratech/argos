@@ -45,19 +45,32 @@ type Rule struct {
 	Rules    map[string]string
 }
 
-// ErrMissing explains how to install the program.
-var ErrMissing = errors.New("Souei was not found, and the rules about the structure need it. Run: npm install --save-dev @altvoratech/souei")
+const install = "npm install --save-dev @altvoratech/souei"
 
-// Find prefers the version that the project chose.
+// ErrMissing explains how to install the program.
+var ErrMissing = errors.New("Souei was not found, and the rules about the structure need it. Run: " + install)
+
+// Find uses PATH only when the project has no installation of its own.
 func Find(root string) (string, error) {
-	local := filepath.Join(root, "node_modules", ".bin", "souei")
-	if info, err := os.Stat(local); err == nil && !info.IsDir() {
-		return local, nil
+	modules := filepath.Join(root, "node_modules")
+	local := filepath.Join(modules, ".bin", "souei")
+	// npm may leave a dangling link or a package without its launcher.
+	present := func(name string) bool {
+		_, err := os.Lstat(name)
+		return !errors.Is(err, os.ErrNotExist)
 	}
-	if file, err := exec.LookPath("souei"); err == nil {
-		return file, nil
+	if present(local) || present(filepath.Join(modules, "@altvoratech", "souei")) {
+		if _, err := exec.LookPath(local); err != nil {
+			return "", fmt.Errorf("cannot run the project's Souei: %w. Run: %s", err, install)
+		}
+		// Scans run in a temporary directory, not the caller's working directory.
+		return filepath.Abs(local)
 	}
-	return "", ErrMissing
+	file, err := exec.LookPath("souei")
+	if errors.Is(err, exec.ErrNotFound) {
+		return "", ErrMissing
+	}
+	return file, err
 }
 
 // Scan maps dir without writing to it.
@@ -70,18 +83,47 @@ func Scan(ctx context.Context, program, dir string, styles bool) (*Map, error) {
 	if err := run(ctx, program, out, "scan", "--no-history", "--out", out, dir); err != nil {
 		return nil, err
 	}
+	m, err := loadMap(out, dir)
+	if err != nil {
+		return nil, err
+	}
+	if styles {
+		// Unified scans already include styles. Older releases need a separate UI scan.
+		file := filepath.Join(out, "ui", "styles.json")
+		err := read(file, &m.Styles)
+		if errors.Is(err, os.ErrNotExist) {
+			if err := run(ctx, program, out, "ui", "scan", dir, "--out", out); err != nil {
+				return nil, err
+			}
+			err = read(file, &m.Styles)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return m, nil
+}
+
+func loadMap(out, dir string) (*Map, error) {
 	var saved struct {
 		Meta  struct{ Version int }
 		Files map[string]*File
 	}
-	if err := read(filepath.Join(out, "project-map.json"), &saved); err != nil {
+	// Only a missing report means the old name. Never hide a corrupt new map.
+	err := read(filepath.Join(out, "souei.json"), &saved)
+	if errors.Is(err, os.ErrNotExist) {
+		err = read(filepath.Join(out, "project-map.json"), &saved)
+	}
+	if err != nil {
 		return nil, err
 	}
 	if saved.Meta.Version != 1 || saved.Files == nil {
 		return nil, errors.New("this version of Souei writes a map that Argos does not know. Update Argos")
 	}
-	m := &Map{Files: saved.Files}
-	for name, file := range m.Files {
+	for name, file := range saved.Files {
+		if file == nil || !filepath.IsLocal(name) {
+			return nil, errors.New("invalid file in the map of Souei")
+		}
 		if len(file.Imports) > 0 && slices.Contains([]string{".ts", ".tsx", ".mts", ".cts"}, path.Ext(name)) {
 			b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
 			if err != nil {
@@ -90,15 +132,7 @@ func Scan(ctx context.Context, program, dir string, styles bool) (*Map, error) {
 			file.Types = typeOnly(string(b), file.Imports)
 		}
 	}
-	if styles {
-		if err := run(ctx, program, out, "ui", "scan", dir, "--out", out); err != nil {
-			return nil, err
-		}
-		if err := read(filepath.Join(out, "ui", "styles.json"), &m.Styles); err != nil {
-			return nil, err
-		}
-	}
-	return m, nil
+	return &Map{Files: saved.Files}, nil
 }
 
 var fromClause = regexp.MustCompile(`(?m)^[ \t]*(?:import|export)[ \t]+(type[ \t]+[\w*{])?[^;'"]*?from[ \t]*['"]([^'"]+)['"]`)

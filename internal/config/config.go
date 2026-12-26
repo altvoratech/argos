@@ -2,8 +2,10 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -172,8 +174,33 @@ func Find(dir string) (string, error) {
 // Load reads and validates a file. Unknown keys are errors: a typo in a limit must not
 // leave a target silently unwatched.
 func Load(path string) (*Config, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return parse(path, f)
+}
+
+// Parse validates a configuration in memory, using path for errors and defaults.
+func Parse(path string, data []byte) (*Config, error) {
+	return parse(path, bytes.NewReader(data))
+}
+
+func parse(path string, r io.Reader) (*Config, error) {
+	c, err := decode(path, r)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.complete(); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return c, nil
+}
+
+func decode(path string, r io.Reader) (*Config, error) {
 	var c Config
-	meta, err := toml.DecodeFile(path, &c)
+	meta, err := toml.NewDecoder(r).Decode(&c)
 	if err != nil {
 		var parse toml.ParseError
 		if errors.As(err, &parse) {
@@ -197,9 +224,6 @@ func Load(path string) (*Config, error) {
 	c.Path = path
 	if !meta.IsDefined("notify", "repeat") {
 		c.Notify.Repeat.Duration = 6 * time.Hour
-	}
-	if err := c.complete(); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return &c, nil
 }

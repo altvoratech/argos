@@ -1,0 +1,287 @@
+package guard
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/altvoratech/argos/internal/check"
+	"github.com/altvoratech/argos/internal/config"
+	"github.com/altvoratech/argos/internal/policy"
+	"github.com/altvoratech/argos/internal/skills"
+)
+
+type requirement struct {
+	root, name string
+	rule       *config.RequireSkill
+	settings   *config.Skills
+}
+
+type requirements []requirement
+
+// Collect across all paths in the action. One tool call costs at most one
+// use of each skill, and a missing prerequisite cannot consume another one.
+func (needs *requirements) collect(root string, settings *config.Skills) func(string, string) []policy.Finding {
+	return func(rel, action string) []policy.Finding {
+		if action == "write" {
+			protected := rel == config.FileName || rel == ".claude/settings.json" || rel == ".claude/settings.local.json" ||
+				rel == ".omp" || rel == ".omp/extensions" || rel == ".omp/extensions/argos.ts" || rel == ".claude" ||
+				rel == ".pi" || rel == ".pi/extensions" || rel == ".pi/extensions/argos.ts"
+			for _, rule := range settings.Require {
+				for _, name := range rule.Skills {
+					protected = protected || skills.Protect(rel, name)
+				}
+			}
+			if protected {
+				return []policy.Finding{{Outcome: policy.Deny, Rule: "self-defense", Reason: "Only the user changes required skills and their guard settings.", Detail: rel}}
+			}
+		} else if skills.Document(rel) != "" {
+			// A rule covering ** must never prevent the prerequisite read.
+			return nil
+		}
+		for i := range settings.Require {
+			rule := &settings.Require[i]
+			if !slices.Contains(rule.On, action) || !rule.FileSet.Match(rel) {
+				continue
+			}
+			for _, name := range rule.Skills {
+				if !slices.ContainsFunc(*needs, func(r requirement) bool { return r.name == name && r.root == root }) {
+					*needs = append(*needs, requirement{root, name, rule, settings})
+				}
+			}
+		}
+		return nil
+	}
+}
+
+// Only evidence for this session is retained, never the text of a skill or
+// tool result. A subagent shares the user's orders but not the parent's reads.
+type proof struct {
+	Digest    string    `json:"digest"`
+	Read      time.Time `json:"read"`
+	Uses      int       `json:"uses,omitempty"`
+	Compacted bool      `json:"compacted,omitempty"`
+}
+
+type proofs map[string]proof
+
+func proofKey(root, agent, name string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(root+"\x00"+agent+"\x00"+name)))
+}
+
+// Hook processes can overlap. Lock the directory, not the file replaced by
+// save, so concurrent reads and use limits cannot lose each other's updates.
+func (s Store) withProofs(id string, create bool, update func(proofs) bool) error {
+	if _, err := s.session(id); err != nil {
+		return err
+	}
+	dir := filepath.Join(s.Dir, "skills")
+	if create {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+	}
+	lock, err := os.Open(dir)
+	if !create && errors.Is(err, os.ErrNotExist) {
+		update(nil)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
+	file := filepath.Join(dir, id+".json")
+	all, err := load[proofs](file)
+	if err != nil {
+		return err
+	}
+	if create && all == nil {
+		all = make(proofs)
+	}
+	if !update(all) {
+		return nil
+	}
+	if len(all) == 0 {
+		return os.Remove(file)
+	}
+	return save(file, all)
+}
+
+func (s Store) endSkills(event Event) error {
+	return s.withProofs(event.Session, false, func(all proofs) bool {
+		if len(all) == 0 {
+			return false
+		}
+		if event.Name == "SessionEnd" {
+			clear(all)
+		} else {
+			for key, p := range all {
+				p.Compacted = true
+				all[key] = p
+			}
+		}
+		return true
+	})
+}
+
+func (s Store) checkSkills(event Event, needs requirements) []policy.Finding {
+	var issues []policy.Finding
+	err := s.withProofs(event.Session, false, func(all proofs) bool {
+		var spend []string
+		changed := false
+		for _, r := range needs {
+			key := proofKey(r.root, event.Agent, r.name)
+			p, ok := all[key]
+			doc, err := skills.Find(r.root, r.name)
+			age := time.Since(p.Read)
+			maxAge, maxUses := r.settings.MaxAge.Duration, r.settings.MaxUses
+			if err == nil && ok && p.Digest == doc.Digest && (!p.Compacted || r.settings.OnCompact == "off") &&
+				age >= 0 && (maxAge == 0 || age < maxAge) && (maxUses == 0 || p.Uses < maxUses) {
+				if maxUses > 0 {
+					spend = append(spend, key)
+				}
+				continue
+			}
+			if ok {
+				delete(all, key)
+				changed = true
+			}
+			reason := "No current read of " + doc.Path + "."
+			if err != nil {
+				reason = "Project skill " + r.name + " is missing or invalid. See: argos doctor."
+			}
+			outcome := policy.Ask
+			if r.settings.OnMissing == "deny" {
+				outcome = policy.Deny
+				reason += " This project requires a full read before this action."
+			} else {
+				reason += " The user can approve this action once without recording a read."
+			}
+			issues = append(issues, policy.Finding{Outcome: outcome, Rule: "skill/" + r.rule.Name,
+				Reason: reason, Detail: check.Clean(r.rule.Message)})
+		}
+		if len(issues) != 0 {
+			return changed
+		}
+		for _, key := range spend {
+			p := all[key]
+			p.Uses++
+			all[key] = p
+		}
+		return len(spend) > 0
+	})
+	if err != nil {
+		return []policy.Finding{{Outcome: policy.Deny, Rule: "skill", Reason: "Cannot verify this session's skill reads. Ask the user to check the Argos state directory."}}
+	}
+	return issues
+}
+
+// A request, a tool name or a successful Skill status alone cannot identify
+// which version of the instructions the agent received. Compare the result.
+func (s Store) recordSkill(event Event) error {
+	if event.Failed || len(event.Result) == 0 || !filepath.IsAbs(event.Cwd) {
+		return nil
+	}
+	var input struct {
+		File  string `json:"file_path"`
+		Path  string `json:"path"`
+		Skill string `json:"skill"`
+	}
+	if json.Unmarshal(event.Input, &input) != nil {
+		return nil
+	}
+	var root, name string
+	switch strings.ToLower(event.Tool) {
+	case "read":
+		path := input.File
+		if path == "" {
+			path = input.Path
+		}
+		if filepath.Base(path) != "SKILL.md" {
+			return nil
+		}
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(event.Cwd, path)
+		}
+		real, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return nil
+		}
+		root = real
+		for range 4 { // .agents/skills/<name>/SKILL.md
+			root = filepath.Dir(root)
+		}
+		rel, err := filepath.Rel(root, real)
+		if err != nil {
+			return nil
+		}
+		name = skills.Document(filepath.ToSlash(rel))
+	case "skill":
+		name = input.Skill
+		var err error
+		root, err = filepath.EvalSymlinks(event.Cwd)
+		if err != nil {
+			return nil
+		}
+		for {
+			if _, err := os.Lstat(filepath.Join(root, ".git")); err == nil {
+				break
+			}
+			if filepath.Dir(root) == root {
+				return nil
+			}
+			root = filepath.Dir(root)
+		}
+	default:
+		return nil
+	}
+	if !config.ValidSkillName(name) {
+		return nil
+	}
+	var result struct {
+		Content string
+		File    struct{ Content string }
+		Error   json.RawMessage
+		Failed  bool `json:"is_error"`
+		Success *bool
+	}
+	if json.Unmarshal(event.Result, &result) != nil || result.Failed || len(result.Error) > 0 || result.Success != nil && !*result.Success {
+		return nil
+	}
+	text := result.Content
+	if text == "" {
+		text = result.File.Content
+	}
+	if text == "" {
+		return nil
+	}
+	c, err := config.Load(filepath.Join(root, config.FileName))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if c.Guard == nil || c.Guard.Skills == nil || !c.Guard.Skills.Enabled ||
+		!slices.ContainsFunc(c.Guard.Skills.Require, func(r config.RequireSkill) bool { return slices.Contains(r.Skills, name) }) {
+		return nil
+	}
+	doc, err := skills.Find(root, name)
+	if err != nil || skills.Digest([]byte(text)) != doc.Digest {
+		return nil
+	}
+	return s.withProofs(event.Session, true, func(all proofs) bool {
+		all[proofKey(root, event.Agent, name)] = proof{Digest: doc.Digest, Read: time.Now()}
+		return true
+	})
+}

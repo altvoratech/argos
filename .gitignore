@@ -2,3 +2,7 @@
 /binaries/
 /dist/
 node_modules/
+
+# Generated for this checkout, not shared project policy.
+/.agents/skills/argos/SKILL.md
+/.omp/extensions/argos.ts
