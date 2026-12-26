@@ -58,7 +58,7 @@ Run `npm run argos -- init` once, then `npm run argos -- doctor` or `npm run che
 
 - **One-off:** `npx @altvoratech/argos --version`. Use the full name; the unscoped package is unrelated. Never install from the network inside a hook.
 - **Global:** `npm install --global @altvoratech/argos`. Make sure the service or cron job can find `argos` and Node, or use a native build.
-- **Missing binary:** use Node.js 18+ on Linux or macOS (x64 or arm64). Run `npm ci --include=dev --include=optional` on the target system instead of copying `node_modules`. A missing or non-executable binary exits with 3.
+- **Missing binary:** use Node.js 18+ on Linux (x64 or arm64). Run `npm ci --include=dev --include=optional` on the target system instead of copying `node_modules`. A missing or non-executable binary exits with 3.
 - **Update or remove:** `npm update @altvoratech/argos` or `npm uninstall @altvoratech/argos` (add `--global` for global installs). Disconnect agent hooks and remove Git hook calls before uninstalling.
 
 ## `argos help`

@@ -38,8 +38,6 @@ jobs:
           - { target: linux-x64, os: ubuntu-latest, node: 18 }
           - { target: linux-x64, os: ubuntu-latest, node: 24 }
           - { target: linux-arm64, os: ubuntu-24.04-arm, node: 24 }
-          - { target: darwin-arm64, os: macos-latest, node: 24 }
-          - { target: darwin-x64, os: macos-15-intel, node: 24 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:

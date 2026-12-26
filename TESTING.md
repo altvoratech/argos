@@ -6,7 +6,7 @@
 sh scripts/check.sh .
 ```
 
-It checks the format, runs `go vet` for Linux and macOS, and runs all tests with the race detector. It needs Go 1.26, a C compiler for the race detector, and Git 2.35 or newer.
+On Linux, this checks formatting, runs `go vet` and runs all tests with the race detector. It needs Go 1.26, a C compiler for the race detector, and Git 2.35 or newer.
 
 ## What stops a mistake
 
@@ -14,7 +14,7 @@ It checks the format, runs `go vet` for Linux and macOS, and runs all tests with
 |---|---|
 | `git commit` | `.githooks/commit-msg`: the rules of [argos.toml](argos.toml) on the staged changes |
 | `git push`, any branch or tag | `.githooks/pre-push`: the same rules and `scripts/check.sh` on **each** commit that leaves the machine |
-| Every push and pull request | CI: the same again, plus Postgres, macOS and the npm packages |
+| Every push and pull request | Linux CI: the same again, plus Postgres and the npm packages |
 
 A new clone needs the hooks turned on:
 
@@ -93,7 +93,7 @@ For a live check, create a disposable Git project with `argos init --skill`, con
 
 ### npm packages
 
-Use Node.js 24, npm, Go, Git, `tar` and `diff`. Run these commands in your own terminal or CI with dedicated output directories. Use your own platform in the last command. A connected agent can refuse to launch the smoke script because its test cases mention `.env` and `node_modules`. Such a refusal does not mean the tests ran. Do not disable protection to run them.
+Use Node.js 24, npm, Go, Git, `tar` and `diff`. Run these commands in your own terminal or CI. Start with fresh output directories if a previous build included macOS artifacts. Use `linux-arm64` in the last command on ARM64. A connected agent can refuse to launch the smoke script because its test cases mention `.env` and `node_modules`. Such a refusal does not mean the tests ran. Do not disable protection to run them.
 
 ```sh
 go mod verify
@@ -105,18 +105,18 @@ node npm/release.mjs dist
 node npm/smoke.mjs dist linux-x64
 ```
 
-These commands do not publish. The packer checks the target, executable permissions, licenses, README links and extracted contents. `release.mjs dist` checks all five manifests and prints SHA-512 digests. The smoke test serves the tarballs on loopback with an empty npm cache, installs **only the main package** as a dev dependency and repeats from the lockfile. It exercises npm scripts, project and user hooks, exit codes, signals, a staged secret, a temporary global install, scoped npx, missing optional dependencies and production installs. It removes its temporary home afterwards.
+These commands do not publish. The packer checks the target, executable permissions, licenses, README links and extracted contents. `release.mjs dist` checks the launcher and both Linux manifests and prints SHA-512 digests. The smoke test serves the tarballs on loopback with an empty npm cache, installs **only the main package** as a dev dependency and repeats from the lockfile. It exercises npm scripts, project and user hooks, exit codes, signals, a staged secret, a temporary global install, scoped npx, missing optional dependencies and production installs. It removes its temporary home afterwards.
 
-CI runs the installation on Linux and macOS (x64 and arm64) with Node.js 24 and also Linux x64 with Node.js 18. On Node 24 the smoke test also connects a native Argos binary in a checkout with no `package.json` or `node_modules`. The extension must refuse a secret read with an empty `PATH`, not merely fail to launch. Use a real agent session to check its loader and prompts; the smoke test exercises the generated commands and the extension's tool handler, not those applications.
+CI tests Linux x64 and arm64 with Node.js 24, plus Linux x64 with Node.js 18. On Node 24 the smoke test also connects a native Argos binary in a checkout with no `package.json` or `node_modules`. The extension must refuse a secret read with an empty `PATH`, not merely fail to launch. Use a real agent session to check its loader and prompts; the smoke test exercises the generated commands and the extension's tool handler, not those applications.
 
 ### Releasing to npm
 
 Only the owner authorizes publication. Do not push a `v*` tag as a test.
 
 1. Make `altvoratech/argos` public, restrict release tags and configure the GitHub `npm` environment to require the owner's review. The workflow alone cannot enforce the reviewer list.
-2. Confirm ownership of `@altvoratech/argos` and its `-linux-x64`, `-linux-arm64`, `-darwin-x64` and `-darwin-arm64` packages. The workflow refuses unregistered names. For a first release the owner can use [staged publishing](https://docs.npmjs.com/staged-publishing/) with a separate prerelease to register each name. **Even staging creates a public `0.0.0-stage` placeholder for a new package.** Do not approve the bootstrap prerelease.
+2. Confirm ownership of `@altvoratech/argos`, `@altvoratech/argos-linux-x64` and `@altvoratech/argos-linux-arm64`. The workflow refuses unregistered names. For a first release the owner can use [staged publishing](https://docs.npmjs.com/staged-publishing/) with a separate prerelease to register each name. **Even staging creates a public `0.0.0-stage` placeholder for a new package.** Do not approve the bootstrap prerelease.
 3. Configure [trusted publishing](https://docs.npmjs.com/trusted-publishers/) for each package: GitHub Actions, `altvoratech/argos`, `release.yml`, environment `npm`, direct publishing enabled. Require 2FA, disallow write tokens and schedule the first OIDC publication within two days of configuration.
-4. Finalize the version in `npm/argos/package.json` and date the release in `CHANGELOG.md`. Only after owner confirmation, tag that commit on `main` with `v` followed by the exact version. The tag reruns CI, including Postgres, Souei, module and vulnerability checks, macOS and the package matrix.
+4. Finalize the version in `npm/argos/package.json` and date the release in `CHANGELOG.md`. Only after owner confirmation, tag that commit on `main` with `v` followed by the exact version. The tag reruns CI, including Postgres, Souei, module and vulnerability checks and the Linux package matrix.
 5. Review the tested artifacts before approving the environment. Release verifies existing versions by integrity, publishes binaries before the launcher with provenance, then tests a public installation without publishing credentials. For an interrupted run, reuse the same artifacts. An integrity mismatch must stop the release; never overwrite or silently skip a different package.
 
 ## Writing tests

@@ -14,13 +14,13 @@ const { version } = JSON.parse(readFileSync(new URL("argos/package.json", import
 
 async function releaseFiles(directory) {
   const targets = JSON.parse(readFileSync(new URL("targets.json", import.meta.url), "utf8"));
-  if (targets.length !== 4 || new Set(targets).size !== 4 || !targets.every((t) => /^(linux|darwin)-(x64|arm64)$/.test(t))) {
-    throw new Error("Expected four distinct Linux and macOS release targets");
+  if (!isDeepStrictEqual(targets, ["linux-x64", "linux-arm64"])) {
+    throw new Error("Expected Linux x64 and arm64 release targets");
   }
   const binaries = targets.map((target) => `${main}-${target}`);
   const dependencies = Object.fromEntries(binaries.map((name) => [name, version]));
   const files = readdirSync(directory, { withFileTypes: true });
-  if (files.length !== binaries.length + 1) throw new Error("Expected only the five release tarballs");
+  if (files.length !== binaries.length + 1) throw new Error("Expected only the launcher and its binary tarballs");
 
   const packages = [];
   for (const name of [...binaries, main]) {
@@ -33,8 +33,9 @@ async function releaseFiles(directory) {
         !isDeepStrictEqual(manifest.publishConfig, { access: "public" })) {
       throw new Error(`Unexpected repository or publishing settings in ${filename}`);
     }
+    if (!isDeepStrictEqual(manifest.os, ["linux"])) throw new Error(`Expected a Linux-only package: ${filename}`);
     if (name === main && !isDeepStrictEqual(manifest.optionalDependencies, dependencies)) {
-      throw new Error(`${filename} must depend on the four matching binaries`);
+      throw new Error(`${filename} must depend on the matching Linux binaries`);
     }
     const hash = createHash("sha512");
     for await (const chunk of createReadStream(file)) hash.update(chunk);

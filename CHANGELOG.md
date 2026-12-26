@@ -33,9 +33,11 @@ First version (0.1.0), pending npm publication.
 - The Postgres check finds the limit of the server, of the user or of the database that is closest to running out.
 - `argos init` and `argos validate`. Use `argos init --souei` to opt into structure checks. Souei is not installed or enabled by default.
 - `argos doctor` checks the installation and project requirements without writing files or contacting services.
-- `@altvoratech/argos` installs as a development dependency or globally on Linux and macOS (x64 and arm64). Project agent hooks use the installed launcher without a global Argos. A missing binary exits with 3.
+- `@altvoratech/argos` installs as a development dependency or globally on Linux (x64 and arm64). Project agent hooks use the installed launcher without a global Argos. A missing binary exits with 3.
 
 ### Changed
+
+- CI and npm distribution now target Linux x64 and arm64 only. macOS support is deferred.
 
 - Denials and approval requests identify the hook as `Argos [global]` or `Argos [project]`. Refresh user hooks with `argos setup --user`, then review project hooks with `argos setup agents` and restart the agent. When both exist, project setup offers to remove the duplicate without changing project rules. Updated Pi and OMP extensions share one decision for the same live tool event.
 - `argos connect <agent> --user` now previews and asks before changing settings. Agent actions cannot manage user connections or uninstall hooks.

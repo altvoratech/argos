@@ -24,6 +24,8 @@ See [Testing](../TESTING.md) for procedures. After field tests, decide whether s
 
 Existing commands remain available. Expansion of the following areas is deferred until the project checks above are validated.
 
+- **macOS support:** resume CI and npm distribution after validating Git root detection, scoped approvals and skill reads on macOS. Current releases target Linux x64 and arm64 only.
+
 - **Infrastructure monitoring:** disk and writer tracking, HTTP, Postgres, queues, episodes and notifications. Ideas include Postgres state for containers, waiting jobs, expired leases, schema readiness, Prometheus and custom SQL.
 - **Session analysis and AI review:** context and cost analysis, request history, model-based review of skill use, suggested rules and model comparisons. A model cannot grant permissions.
 - **Additional integrations:** support for more agents (Ciel and Codex), a system sandbox for effects that command inspection cannot see.

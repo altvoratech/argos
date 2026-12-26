@@ -66,7 +66,7 @@ npm install --save-dev @altvoratech/argos
 ./node_modules/.bin/argos --version
 ```
 
-Requer Node.js 18+ no Linux ou macOS (x64 ou arm64). O npm seleciona o binário nativo. Mantenha as dependências opcionais habilitadas. As verificações do repositório precisam do Git 2.35+.
+O Argos oferece suporte por enquanto a **Linux x64 e arm64**. O pacote npm requer Node.js 18+ e seleciona o binário nativo. Mantenha as dependências opcionais habilitadas. As verificações do repositório precisam do Git 2.35+.
 
 Para experimentar a CLI uma vez: `npx @altvoratech/argos --version`. O pacote npm `argos`, sem o escopo, é de outro projeto. Antes de remover a CLI, desconecte as [integrações de agentes](docs/usage.md#agent-integrations) e os hooks do Git.
 
