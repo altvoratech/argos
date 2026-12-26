@@ -42,6 +42,9 @@ func Names(v config.Verify) []string {
 	if len(v.Root) > 0 {
 		names = append(names, "root")
 	}
+	if len(v.Required) > 0 {
+		names = append(names, "required")
+	}
 	if v.Links {
 		names = append(names, "links")
 	}
@@ -125,7 +128,7 @@ func together(name string, r config.Together, changes []repo.Change) []Finding {
 		if trigger != nil || excused(name, c.Message) {
 			continue
 		}
-		if i := slices.IndexFunc(c.Files, r.WhenSet.Match); i >= 0 {
+		if i := slices.IndexFunc(c.Files, func(f string) bool { return r.WhenSet.Match(f) && !r.ExceptSet.Match(f) }); i >= 0 {
 			trigger = &Finding{Rule: name, File: c.Files[i], Commit: c.Commit,
 				Message: fmt.Sprintf("changed without %s. %s", strings.Join(r.Require, " or "), r.Message)}
 		}

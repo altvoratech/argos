@@ -2,6 +2,14 @@
 
 O Argos é uma CLI em Go que vigia disco, serviços HTTP, Postgres e filas em tabela, avisa por desktop ou webhook, confere com `verify` o que entra no repositório e, com `guard`, responde aos agentes antes que eles ajam. Segue o molde do Souei (`~/projetos/project-map`).
 
+## Proteção
+
+O Argos protege o próprio repositório. Num clone novo, ligue os hooks: `git config core.hooksPath .githooks`.
+
+- `commit-msg` aplica o [argos.toml](argos.toml) ao que está no stage.
+- `pre-push` confere todos os commits que saem, em qualquer branch, e roda [scripts/check.sh](scripts/check.sh) numa cópia de cada um. O CI repete em toda branch.
+- Não use `--no-verify`. Uma exceção vai na mensagem do commit, com o motivo: `Argos-Allow: <regra> - <motivo>`.
+
 ## Antes de compilar
 
 ```sh
@@ -11,7 +19,7 @@ go test -race ./...
 go build -o "$HOME/.local/bin/argos" ./cmd/argos
 ```
 
-- Mudou uma consulta SQL? Rode com `ARGOS_TEST_DATABASE_URL` apontando para um Postgres **descartável**: os testes recriam o schema `public`. O comando está em [docs/architecture.md](docs/architecture.md#tests).
+- Mudou uma consulta SQL? Rode com `ARGOS_TEST_DATABASE_URL` apontando para um Postgres **descartável**: os testes recriam o schema `public`. O comando está em [TESTING.md](TESTING.md#postgres).
 - Mudou `npm/`? Rode `npm/build.sh binaries && node npm/pack.mjs binaries dist --all && node npm/smoke.mjs dist linux-x64`.
 
 ## O que não pode mudar sem combinar
@@ -37,6 +45,8 @@ go build -o "$HOME/.local/bin/argos" ./cmd/argos
 ## Documentação e commits
 
 - README, `docs/` e changelog em inglês. Mudou o `README.md`? Atualize o `README.pt-BR.md`.
-- Mudança visível entra no `CHANGELOG.md`, em **[Unreleased]**.
+- Mudança visível entra no `CHANGELOG.md`, em **[Unreleased]**, sob Breaking Changes, Added, Changed, Fixed ou Removed.
+- O [argos.toml](argos.toml) barra o commit que esquece um documento: código pede `CHANGELOG.md`, comando ou opção pede `docs/usage.md`, hook, CI ou regra pede `TESTING.md`. Não mudou nada para quem usa? Diga na mensagem: `Argos-Allow: together/changelog - <motivo>`.
+- O README só apresenta. Comandos e opções vão em `docs/usage.md`, detalhes internos em `docs/architecture.md`, testes em `TESTING.md`.
 - Commits no padrão `feat(probe): ...`, em português.
 - Publicar no npm exige confirmação do dono: a tag `v*` dispara o `release.yml`.

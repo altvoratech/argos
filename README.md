@@ -1,8 +1,24 @@
-# Argos
+<p align="center">
+  <img src="docs/argos.svg" alt="Argos" width="100%">
+</p>
 
-**The watchman of your project and your machine.** Argos watches what is running (disk, services, Postgres and job queues) checks what enters the repository (secrets and the rules of your project) and answers coding agents before they act.
+<p align="center">
+  <strong>Watches while you sleep, and asks before the agent acts</strong><br>
+  Watches your project and your machine, checks what enters the repository and answers coding agents.
+</p>
 
-**English** · [Português](README.pt-BR.md) · [Usage guide](docs/usage.md) · [Architecture](docs/architecture.md) · [Roadmap](docs/roadmap.md) · [Changelog](CHANGELOG.md)
+<p align="center"><strong>English</strong> · <a href="README.pt-BR.md">Português</a></p>
+
+<p align="center">
+  <a href="#installation">Installation</a> ·
+  <a href="docs/usage.md">Usage guide</a> ·
+  <a href="docs/architecture.md">Architecture</a> ·
+  <a href="TESTING.md">Testing</a> ·
+  <a href="docs/roadmap.md">Roadmap</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
+
+**Argos** is one binary with one file of rules, `argos.toml`. It watches disk, services, Postgres and job queues, finds secrets and broken rules before a commit or a push, and tells an agent no when you said no.
 
 ```text
 $ argos check
@@ -57,11 +73,19 @@ npm install --save-dev @altvoratech/argos
 
 npm downloads only the binary for your system: Linux or macOS, on x64 or arm64.
 
-With Go 1.25 or newer:
+### Build from source
+
+You need Go 1.26 or newer.
 
 ```sh
-go install github.com/altvoratech/argos/cmd/argos@latest
+git clone https://github.com/altvoratech/argos.git
+cd argos
+git config core.hooksPath .githooks
+sh scripts/check.sh .
+go build -o "$HOME/.local/bin/argos" ./cmd/argos
 ```
+
+The hooks make Argos check every commit that you push. [TESTING.md](TESTING.md) explains each check.
 
 ## Getting started
 

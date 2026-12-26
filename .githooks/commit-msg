@@ -1,0 +1,4 @@
+#!/bin/sh
+# The message can justify an exception, so this runs here and not in pre-commit.
+set -eu
+exec go run ./cmd/argos verify --message "$1"

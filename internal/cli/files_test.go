@@ -44,6 +44,23 @@ files=["messages/*.json"]`)
 	r.expect(r.broken(), "links README.md:1")
 	r.git("reset", "-q", "--hard")
 
+	// A required document cannot leave, and tests do not ask for the changelog.
+	r.write("argos.toml", `version=1
+[verify]
+required=["README.md","CHANGELOG.md"]
+[[verify.together]]
+name="changelog"
+when=["src/**"]
+except=["*_test.go"]
+require=["CHANGELOG.md"]`)
+	r.write("src/a_test.go", "")
+	r.expect(r.broken(), "required CHANGELOG.md")
+	r.write("src/a.go", "")
+	r.expect(r.broken(), "together/changelog src/a.go", "required CHANGELOG.md")
+	r.write("CHANGELOG.md", "")
+	r.expect(r.broken())
+	r.git("reset", "-q", "--hard")
+
 	r.write("messages/pt.json", `{"a":`)
 	r.expect(r.broken("same_keys"), "same_keys/messages messages/pt.json")
 	r.git("rm", "-qf", "messages/pt.json")

@@ -101,6 +101,7 @@ File patterns start at the root of the repository. `*` and `?` stay inside a fol
 | Key | Meaning |
 |---|---|
 | `when` | Files that trigger the rule |
+| `except` | Files of `when` that do not count, such as tests |
 | `require` | At least one of these must change too |
 | `message` | How to update them |
 
@@ -182,7 +183,7 @@ It reads the address, not the network: a tunnel on `localhost` to a remote datab
 
 #### The files of the project
 
-Like the rules of the structure, these only report what the change made worse. `--all` reviews everything.
+Like the rules of the structure, `root`, `links` and `same_keys` only report what the change made worse. `--all` reviews everything.
 
 **`root`** lists what the first level of the repository may have, by name. A folder ends with a slash, and folders are only checked when the list has at least one.
 
@@ -190,6 +191,8 @@ Like the rules of the structure, these only report what the change made worse. `
 [verify]
 root = ["*.md", "package.json", "*.config.ts", ".*", "src/", "docs/", ".*/"]
 ```
+
+**`required`** lists files that must always exist, such as `["README.md", "CHANGELOG.md"]`. Unlike the others, it does not depend on the change.
 
 **`links = true`** refuses links to files that are not in the repository, in Markdown. It also notices when a removed file breaks a document that the change did not touch. Addresses of the web, parts of a page (`#part`) and links from the root (`/docs`), which are routes of a site, are not checked. `links_except` leaves documents out, such as generated ones.
 

@@ -45,6 +45,17 @@ func root(allowed, before, after []string) []Finding {
 	return found
 }
 
+// required does not depend on the change: these files are an agreement of the project.
+func required(files, after []string) []Finding {
+	var found []Finding
+	for _, file := range files {
+		if !slices.Contains(after, file) {
+			found = append(found, Finding{Rule: "required", File: file, Message: "must exist in the repository"})
+		}
+	}
+	return found
+}
+
 // tree is one side of a change: its paths and, on demand, what some of them have.
 type tree struct {
 	rev   string

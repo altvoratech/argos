@@ -1,0 +1,39 @@
+# Argos protects its own repository. The hooks are in .githooks, and CI repeats them.
+version = 1
+name = "argos"
+
+[verify]
+links = true
+required = ["README.md", "README.pt-BR.md", "CHANGELOG.md", "TESTING.md", "AGENTS.md", "LICENSE", "docs/usage.md", "docs/architecture.md", "docs/roadmap.md"]
+root = [
+  "README.md", "README.pt-BR.md", "CHANGELOG.md", "TESTING.md", "AGENTS.md", "LICENSE", "argos.toml", "go.mod", "go.sum", ".gitignore",
+  ".githooks/", ".github/", "cmd/", "docs/", "internal/", "npm/", "scripts/",
+]
+
+[[verify.together]]
+name = "readme"
+when = ["README.md"]
+require = ["README.pt-BR.md"]
+message = "Both languages say the same."
+
+# Code changes with its documents. When nothing changes for who uses Argos, say so in the
+# message of the commit: Argos-Allow: together/changelog - only moves code
+[[verify.together]]
+name = "changelog"
+when = ["internal/**", "cmd/**", "npm/**"]
+except = ["*_test.go"]
+require = ["CHANGELOG.md"]
+message = "Write what changes for the user, in [Unreleased]."
+
+[[verify.together]]
+name = "usage"
+when = ["internal/cli/help.go", "internal/cli/argos.toml", "internal/config/*.go", "internal/verify/secrets.toml"]
+except = ["*_test.go"]
+require = ["docs/usage.md"]
+message = "Every command and option is in the usage guide."
+
+[[verify.together]]
+name = "testing"
+when = ["scripts/**", ".githooks/**", ".github/workflows/ci.yml", ".github/workflows/package.yml", "npm/smoke.mjs", "argos.toml"]
+require = ["TESTING.md"]
+message = "It explains what each check does."

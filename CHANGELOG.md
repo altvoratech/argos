@@ -4,7 +4,7 @@ Changes that affect people who use Argos. The format follows [Keep a Changelog](
 
 ## [Unreleased]
 
-First version, not published yet.
+First version, not published on npm yet.
 
 ### Added
 
@@ -15,7 +15,7 @@ First version, not published yet.
 - `argos verify` checks the staged changes, a push or a range of commits before they enter the repository: secrets, forbidden patterns, files that must change together, files that cannot change, commands of the project and variables that point to the wrong database.
 - `argos verify` knows the structure of the project through [Souei](https://github.com/altvoratech/souei): new cycles, unused files, broken imports, forbidden dependencies with their path, files in the wrong folder and CSS variables that one theme lacks. It only reports what a change made worse; `--all` reviews everything.
 - `argos impact` shows which pages and areas a change touches.
-- `argos verify` also knows the files of the project: what the root may have, broken links in Markdown and keys that one translation lacks.
+- `argos verify` also knows the files of the project: what the root may have, documents that must exist, broken links in Markdown and keys that one translation lacks.
 - `argos connect` makes Claude Code or Oh My Pi ask Argos before each action. It refuses changes after "do not change anything", secrets, `sudo` and skipped hooks, and asks before destructive commands, writing outside of the project and new files in protected folders. `argos allow` and `argos readonly` are for the user only.
 - `argos judge` asks another model whether an agent did what you asked, and discards accusations that the session does not confirm.
 - `argos context` measures what filled the context window of a coding agent, what it cost and what was read again after each compaction.

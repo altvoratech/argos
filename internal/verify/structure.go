@@ -29,8 +29,8 @@ func Structure(ctx context.Context, v config.Verify, want func(string) bool, git
 	var found []Finding
 	places := slices.DeleteFunc(slices.Clone(v.Place), func(r config.Place) bool { return !active("place/" + r.Name) })
 	keys := slices.DeleteFunc(slices.Clone(v.SameKeys), func(r config.SameKeys) bool { return !active("same_keys/" + r.Name) })
-	top, documents := len(v.Root) > 0 && active("root"), v.Links && active("links")
-	if len(places)+len(keys) > 0 || top || documents {
+	top, documents, needed := len(v.Root) > 0 && active("root"), v.Links && active("links"), len(v.Required) > 0 && active("required")
+	if len(places)+len(keys) > 0 || top || documents || needed {
 		old, now, err := paths(ctx, git, span)
 		if err != nil {
 			return nil, err
@@ -40,6 +40,9 @@ func Structure(ctx context.Context, v config.Verify, want func(string) bool, git
 		}
 		if top {
 			found = append(found, root(v.Root, old, now)...)
+		}
+		if needed {
+			found = append(found, required(v.Required, now)...)
 		}
 		before, after := tree{rev: span.Base, none: span.Base == "", paths: old}, tree{rev: span.Tip, paths: now}
 		if documents {

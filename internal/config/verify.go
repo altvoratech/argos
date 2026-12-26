@@ -29,6 +29,8 @@ type Verify struct {
 
 	// Root lists what the first level of the repository may have. A folder ends with a slash.
 	Root []string `toml:"root"`
+	// Required lists files that the repository must always have.
+	Required []string `toml:"required"`
 	// Links looks for local links without a target in Markdown files.
 	Links       bool     `toml:"links"`
 	LinksExcept []string `toml:"links_except"`
@@ -57,10 +59,11 @@ type Forbid struct {
 type Together struct {
 	Name    string   `toml:"name"`
 	When    []string `toml:"when"`
+	Except  []string `toml:"except"`
 	Require []string `toml:"require"`
 	Message string   `toml:"message"`
 
-	WhenSet, RequireSet glob.Set `toml:"-"`
+	WhenSet, ExceptSet, RequireSet glob.Set `toml:"-"`
 }
 
 // Frozen refuses a change in files that are already in the repository.
@@ -189,7 +192,8 @@ func (v *Verify) complete(fail func(string, ...any)) {
 		if len(r.When) == 0 || len(r.Require) == 0 {
 			fail("%s: set when and require", at)
 		}
-		r.WhenSet, r.RequireSet = globs(at, "when", r.When), globs(at, "require", r.Require)
+		r.WhenSet, r.ExceptSet = globs(at, "when", r.When), globs(at, "except", r.Except)
+		r.RequireSet = globs(at, "require", r.Require)
 	}
 	for i := range v.Frozen {
 		r := &v.Frozen[i]
@@ -228,6 +232,11 @@ func (v *Verify) complete(fail func(string, ...any)) {
 	for _, p := range v.Root {
 		if _, err := path.Match(p, "x"); err != nil || p == "" || strings.Contains(strings.TrimSuffix(p, "/"), "/") {
 			fail("verify.root: invalid name %q: use names of the first level, such as \"*.config.ts\" or \"src/\"", p)
+		}
+	}
+	for _, p := range v.Required {
+		if p == "" || p != path.Clean(p) || strings.HasPrefix(p, "/") || strings.HasPrefix(p, "../") || strings.ContainsAny(p, "*?") {
+			fail("verify.required: invalid file %q: use a path from the root of the repository, without wildcards", p)
 		}
 	}
 	for i := range v.SameKeys {

@@ -1,0 +1,28 @@
+#!/bin/sh
+# Verifies every commit that leaves this machine, for any branch or tag.
+set -eu
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 1' HUP INT TERM
+cat >"$tmp/refs"
+
+go build -o "$tmp/argos" ./cmd/argos
+"$tmp/argos" verify --push <"$tmp/refs"
+
+# Each commit in a folder of its own: what is on the disk may differ from what is sent.
+while read -r _ local _ remote; do
+  case "$local" in *[!0]*) ;; *) continue ;; esac # Removes a remote branch.
+  set -- "$local" --not --remotes
+  if git cat-file -e "$remote^{commit}" 2>/dev/null; then set -- "$@" "$remote"; fi
+  git rev-list --reverse "$@" >>"$tmp/commits"
+done <"$tmp/refs"
+[ -s "$tmp/commits" ] || exit 0
+
+awk '!seen[$0]++' "$tmp/commits" >"$tmp/list"
+while read -r commit; do
+  echo "Testing $(git log -1 --format='%h %s' "$commit")"
+  mkdir "$tmp/$commit"
+  git archive "$commit" | tar -x -C "$tmp/$commit"
+  sh scripts/check.sh "$tmp/$commit" </dev/null
+  rm -rf "${tmp:?}/$commit"
+done <"$tmp/list"

@@ -68,18 +68,6 @@ Souei does not say which imports only bring types. `internal/souei` pairs the de
 
 Permissions and orders are in `.guard`, in the state folder, shared by all projects. The policy refuses to write there. A failure of `argos guard` asks or refuses, and never lets the action pass.
 
-## Tests
-
-The tests of the structure need `souei` in the `PATH` and are skipped without it.
-
-The Postgres tests need a disposable database and **recreate its `public` schema**. Without the variable, they are skipped.
-
-```sh
-docker run -d --rm --name argos-test -e POSTGRES_PASSWORD=test -p 127.0.0.1:55432:5432 postgres:17-alpine
-ARGOS_TEST_DATABASE_URL="postgres://postgres:test@127.0.0.1:55432/postgres?sslmode=disable" go test -race ./...
-docker stop argos-test
-```
-
 ## Distribution
 
 Argos needs no C compiler, so one machine builds every system. `npm/build.sh` builds the binaries, `npm/pack.mjs` builds one package per system plus the main one, and `npm/smoke.mjs` installs them in an empty project. The tag `v*` publishes.
