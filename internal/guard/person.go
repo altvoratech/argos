@@ -1,0 +1,55 @@
+package guard
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+var errAgent = errors.New("only a person gives permissions. Run this in a terminal of your own, outside of the agent")
+
+var agents = []string{"claude", "omp", "pi", "ciel", "codex", "opencode", "gemini", "aider", "cursor-agent", "amp", "goose", "copilot"}
+
+// Person fails when an agent may be running this, and asks who is at the terminal to type a
+// word. A program determined to pretend can still do it: this stops an agent that takes the
+// short way, and is not a barrier of the operating system.
+func Person(word, question string) error {
+	for _, name := range []string{"CLAUDECODE", "OMPCODE", "CODEX_SANDBOX", "GEMINI_CLI", "OPENCODE", "AGENT"} {
+		if os.Getenv(name) != "" {
+			return errAgent
+		}
+	}
+	for pid := os.Getppid(); pid > 1; {
+		out, err := exec.Command("ps", "-o", "ppid=,comm=", "-p", strconv.Itoa(pid)).Output()
+		if err != nil {
+			return fmt.Errorf("cannot tell who runs this: %w", err)
+		}
+		parent, name, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
+		if slices.Contains(agents, strings.ToLower(filepath.Base(strings.TrimSpace(name)))) {
+			return errAgent
+		}
+		if pid, err = strconv.Atoi(parent); err != nil {
+			return fmt.Errorf("cannot tell who runs this: %w", err)
+		}
+	}
+	terminal, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	if err != nil {
+		return errAgent
+	}
+	defer terminal.Close()
+	fmt.Fprintf(terminal, "%s\nType %s to confirm: ", question, word)
+	typed, err := bufio.NewReader(terminal).ReadString('\n')
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(typed) != word {
+		return errors.New("not confirmed")
+	}
+	return nil
+}

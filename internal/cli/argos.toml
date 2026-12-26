@@ -1,0 +1,54 @@
+# What Argos protects in this project.
+# All options: https://github.com/altvoratech/argos/blob/main/docs/usage.md
+version = 1
+# name = "my-project"        # Default: the name of this folder.
+
+[notify]
+desktop = false              # Uses notify-send, on Linux.
+# webhook_env = "ARGOS_WEBHOOK"
+# format = "discord"         # Or slack, or json.
+
+[[disk]]
+name = "root"
+path = "/"
+
+# [[http]]
+# name = "api"
+# url = "http://localhost:3000/health"
+
+# Addresses with passwords stay in environment variables.
+# [[postgres]]
+# name = "main"
+# url_env = "DATABASE_URL"
+
+# [[jobs]]
+# name = "queue"
+# url_env = "DATABASE_URL"
+# table = "job_runs"
+# kind = "kind"
+
+# Rules for what enters the repository. Run by: argos verify
+[verify]
+# secrets = true
+# links = true                # Links to files that do not exist, in Markdown.
+# root = ["*.md", "*.json", "*.toml", ".*", "src/", "docs/"]
+
+# [[verify.forbid]]
+# name = "no-debugger"
+# files = ["src/**/*.ts"]
+# pattern = '\bdebugger\b'
+# message = "Remove it before committing."
+
+# [[verify.command]]
+# name = "tests"
+# run = "npm test"
+# on = ["push"]
+
+# Rules for connected agents. See: argos help connect
+# [[guard.create]]
+# name = "services"
+# files = ["src/services/**"]
+# message = "Reuse a service that exists."
+
+# [judge]
+# model = "gpt-6.3-astra"     # Who judges, in: argos judge

@@ -1,0 +1,85 @@
+# Architecture
+
+[← Argos](../README.md)
+
+Sensors measure, episodes remember and notifications deliver. Each directory in `internal` is a Go package with one responsibility.
+
+| Folder | Responsibility |
+|---|---|
+| `cmd/argos` | Entry point and exit code |
+| `internal/cli` | Reads the commands and connects the packages |
+| `internal/config` | `argos.toml`: strict reading, defaults and limits |
+| `internal/check` | What a sensor returns: level, message, metrics |
+| `internal/probe` | The sensors: disk, HTTP, Postgres and jobs |
+| `internal/writers` | Who is writing to a disk, on Linux |
+| `internal/episode` | Start, worst moment and end of each problem; when to warn; state on disk |
+| `internal/notify` | Desktop and webhook |
+| `internal/repo` | What enters the repository: the index, a push or a range, read from Git |
+| `internal/verify` | The rules applied to it |
+| `internal/souei` | Runs Souei and reads its maps |
+| `internal/session` | Reads the sessions of coding agents |
+| `internal/policy` | Reads the command of an agent as Bash does and decides about it |
+| `internal/guard` | Answers connected agents: permissions, orders for no changes and the files that connect them |
+| `internal/judge` | Asks another model about a session and checks its quotes |
+| `internal/glob` | File patterns |
+| `npm` | npm packages |
+
+The parts share only the configuration: `verify` knows nothing about sensors or episodes, and `guard` knows nothing about either.
+
+```mermaid
+flowchart LR
+  A[argos.toml] --> B[probe]
+  W[writers] --> B
+  B --> C[check.Result]
+  C --> D[Terminal and exit code]
+  C --> E[episode]
+  E --> F[notify]
+  E --> G[(State folder)]
+```
+
+## Rules of the design
+
+- **Unknown is not healthy.** A failed measurement never becomes zero or `ok`.
+- **A signal needs duration.** Locks and transactions count from a minimum time, connections need several samples and HTTP needs several attempts.
+- **Old evidence expires.** Failures count since the last success, not within a fixed window.
+- **An alert counts when delivered.** The level is only marked as notified after a channel accepts it. Saving the state can fail, as with a full disk, and the alert still goes out.
+- **Sensors only read.** Postgres checks run in read-only transactions.
+- **The user answers, not the agent.** Permissions come from a terminal without an agent above it, and refusing is the default answer.
+- **Verification fails closed.** If Git cannot be read, the exit code is an error, never a pass.
+- **Nothing secret in messages.** A finding has the rule and the line, never the value. Network errors are reduced to their cause, and programs appear only by name.
+
+## Who is writing
+
+The kernel accounts writes per cgroup, which anyone can read, and per process, readable by the owner. `writers` uses cgroups for services and containers, and processes for the user's session. It keeps a reference from before the problem, because the kernel charges a service only when the data reaches the disk. What a service wrote stays in the count after it ends.
+
+## Secrets
+
+`internal/verify` uses Gitleaks as a library, with `secrets.toml` on top of its default rules. It receives only added lines. For a merge, it reads what differs from the automatic result (`--remerge-diff`), where a conflict was solved by hand; this needs Git 2.35.
+
+## Structure
+
+Souei is a separate program, called on demand. For a commit or for the index, `repo.Export` writes the files to a temporary folder with an index of its own, so neither the checkout nor the real index change. `verify.Structure` compares two maps: a finding that also exists in the first one is left out. In a push of a new branch, the first map is of the most recent commit that some remote branch has.
+
+Souei does not say which imports only bring types. `internal/souei` pairs the declarations of each file with its imports by name and, in doubt, takes the import as real.
+
+## Before an agent acts
+
+`argos guard` runs once per action and keeps nothing in memory. It speaks the format of the hooks of Claude Code, and `internal/guard/omp.ts` translates it for Oh My Pi. `internal/policy` walks the syntax tree of the command, follows `cd`, subshells, here-documents and script files, and never runs any of it. Programs in other languages are only searched for calls that write or delete, so a doubt there asks instead of refusing.
+
+Permissions and orders are in `.guard`, in the state folder, shared by all projects. The policy refuses to write there. A failure of `argos guard` asks or refuses, and never lets the action pass.
+
+## Tests
+
+The tests of the structure need `souei` in the `PATH` and are skipped without it.
+
+The Postgres tests need a disposable database and **recreate its `public` schema**. Without the variable, they are skipped.
+
+```sh
+docker run -d --rm --name argos-test -e POSTGRES_PASSWORD=test -p 127.0.0.1:55432:5432 postgres:17-alpine
+ARGOS_TEST_DATABASE_URL="postgres://postgres:test@127.0.0.1:55432/postgres?sslmode=disable" go test -race ./...
+docker stop argos-test
+```
+
+## Distribution
+
+Argos needs no C compiler, so one machine builds every system. `npm/build.sh` builds the binaries, `npm/pack.mjs` builds one package per system plus the main one, and `npm/smoke.mjs` installs them in an empty project. The tag `v*` publishes.

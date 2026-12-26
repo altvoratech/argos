@@ -1,0 +1,15 @@
+{
+  "name": "@altvoratech/argos",
+  "version": "0.1.0",
+  "description": "Watches the disk, services, databases and job queues of a project, and checks commits for secrets and broken rules.",
+  "keywords": ["monitoring", "watchdog", "disk", "postgres", "healthcheck", "job-queue", "alerts", "secrets", "git-hooks", "cli"],
+  "license": "MIT",
+  "homepage": "https://github.com/altvoratech/argos#readme",
+  "bugs": "https://github.com/altvoratech/argos/issues",
+  "repository": { "type": "git", "url": "git+https://github.com/altvoratech/argos.git", "directory": "npm/argos" },
+  "bin": { "argos": "bin/argos.js" },
+  "files": ["bin"],
+  "os": ["linux", "darwin"],
+  "engines": { "node": ">=18" },
+  "publishConfig": { "access": "public" }
+}
