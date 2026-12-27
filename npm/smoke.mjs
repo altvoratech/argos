@@ -66,7 +66,7 @@ try {
   assert.match(diagnostics, /argos\.yml present/);
   config('[[disk]]\npath = "/"\nused_warn = 100\nused_crit = 100');
   run(1, "skill", "check");
-  run(0, "update");
+  execFileSync(command, ["update"], { cwd: deep, env, input: "y\n" });
   run(0, "skill", "check");
   assert.ok(JSON.parse(run(0, "check", "--json").stdout).checks[0].metrics.available_bytes > 0);
   assert.ok(!existsSync(state), "doctor and check leave no state");
@@ -209,18 +209,25 @@ try {
   // A native-to-npm switch must update only unchanged user integrations.
   const relocated = join(tmp, "new argos");
   copyFileSync(user.command, relocated);
-  execFileSync(relocated, ["setup", "--user"], { cwd: tmp, env, input: "y\ny\ny\ny\n" });
+  const movedReport = execFileSync(relocated, ["doctor", "--user"], { cwd: tmp, env, encoding: "utf8" });
+  assert.equal(movedReport.match(/Update available/g)?.length, 3);
+  execFileSync(relocated, ["update", "--user", "--backup"], { cwd: tmp, env, input: "y\n" });
   const relocatedPath = JSON.parse(readFileSync(join(tmp, userFiles[0]))).hooks.PreToolUse[0].hooks[0].command;
   for (const file of userFiles.slice(1)) assert.ok(readFileSync(join(tmp, file), "utf8").includes(pathToFileURL(relocatedPath).href));
   assert.notEqual(relocatedPath, user.command);
-  assert.match(inHome(["setup", "--user"], "y\ny\ny\ny\n"), /Saved agent settings/);
+  assert.match(run(3, "update", "--user", "--rollback").stderr, /project dependency/);
+  assert.match(inHome(["update", "--user", "--rollback"], "y\n"), /Restored the previous version/);
+  assert.equal(JSON.parse(readFileSync(join(tmp, userFiles[0]))).hooks.PreToolUse[0].hooks[0].command, user.command);
+  execFileSync(relocated, ["update", "--user"], { cwd: tmp, env, input: "y\n" });
+  assert.match(inHome(["update", "--user"], "y\n"), /Updated agent settings/);
+  assert.match(inHome(["update", "--user"]), /No changes needed/);
   assert.equal(JSON.parse(readFileSync(join(tmp, userFiles[0]))).hooks.PreToolUse[0].hooks[0].command, user.command);
   assert.match(inHome(["uninstall", "--user"], "y\ny\ny\ny\n"), /Saved agent settings/);
   noneInstalled();
   assert.ok(existsSync(join(app, ".omp/extensions/argos.ts")), "user cleanup removed a project extension");
   inHome(["connect", "claude", "--user"], "y\n");
   const rulesBefore = readFileSync(join(app, "argos.toml"));
-  execFileSync(command, ["setup", "agents"], { cwd: app, env, input: "y\nn\nn\ny\n" });
+  execFileSync(command, ["setup", "agents"], { cwd: app, env, input: "y\ny\n" });
   assert.equal(JSON.parse(readFileSync(join(app, ".claude/settings.json"))).hooks.PreToolUse, undefined);
   assert.deepEqual(readFileSync(join(app, "argos.toml")), rulesBefore);
   config('[[guard.create]]\nname = "review"\nfiles = ["protected/**"]');

@@ -1074,7 +1074,7 @@ func (i *inspection) argosAction(c command, args []string) {
 	case "guard", "":
 		i.add(Deny, "self-defense", "Only agent hooks may send events to Argos.", c.head)
 		return
-	case "setup", "uninstall", "connect":
+	case "setup", "uninstall", "connect", "update":
 		if len(args) > 1 && slices.Contains([]string{"help", "--help", "-h"}, args[1]) ||
 			len(args) == 3 && slices.Contains([]string{"help", "--help", "-h"}, args[2]) ||
 			len(args) == 4 && (args[3] == "--help" || args[3] == "-h") {
@@ -1089,10 +1089,6 @@ func (i *inspection) argosAction(c command, args []string) {
 		}
 		i.add(Deny, "self-defense", "Only the user runs setup or manages agent integrations in a separate terminal.", c.head)
 		return
-	case "update":
-		if len(args) == 2 && args[1] == "help" {
-			return
-		}
 	case "skill":
 		if len(args) == 3 && slices.Contains([]string{"help", "--help", "-h"}, args[2]) {
 			return

@@ -63,72 +63,18 @@ func HasClaudeHook(data []byte) bool {
 	return false
 }
 
-// Add missing events, never rewrite an existing Argos hook: two different
-// launchers would both consume evidence and could make conflicting decisions.
-func mergeClaude(old, template []byte) ([]byte, error) {
-	settings, hooks, err := readClaude(old)
-	if err != nil {
-		return nil, err
-	}
-	var additions struct{ Hooks map[string][]json.RawMessage }
-	if err := json.Unmarshal(template, &additions); err != nil {
-		return nil, err
-	}
-	changed := false
-	_, legacy, _ := readClaude([]byte(claude))
-	launcher := claudeHooks(additions.Hooks).launcher()
-	for event, groups := range additions.Hooks {
-		var desired any
-		if err := json.Unmarshal(groups[0], &desired); err != nil {
-			return nil, err
+var errNoClaudeHooks = errors.New("no Argos hooks in Claude settings")
+
+// Match the complete set of groups, including matcher, options and launcher.
+// Only installation may add missing hooks; an update never reconnects Claude.
+func manageClaude(old, desired, previous []byte, action AgentAction) ([]byte, error) {
+	if old == nil {
+		if action == InstallAgent {
+			return desired, nil
 		}
-		present := false
-		for i, group := range hooks[event] {
-			var current any
-			if json.Unmarshal(group, &current) != nil {
-				return nil, errClaudeSettings
-			}
-			if reflect.DeepEqual(current, desired) {
-				if present {
-					return nil, errors.New("duplicate Argos hooks in .claude/settings.json")
-				}
-				present = true
-				continue
-			}
-			var existing claudeGroup
-			if json.Unmarshal(group, &existing) != nil {
-				return nil, errClaudeSettings
-			}
-			if !present && existing.matchesTemplate(group, legacy[event][0]) && existing.Hooks[0].Command == launcher {
-				hooks[event][i] = groups[0]
-				present, changed = true, true
-				continue
-			}
-			if existing.callsArgos(launcher, "") {
-				return nil, errors.New("different Argos hook in .claude/settings.json. Compare with: argos connect claude")
-			}
-		}
-		if !present {
-			hooks[event] = append(hooks[event], groups...)
-			changed = true
-		}
-	}
-	if !changed {
 		return nil, nil
 	}
-	return encodeClaude(settings, hooks)
-}
-
-// A user installation owns a complete set of groups, not individual commands.
-// The recorded launcher (or the current one for legacy connect --user) must
-// match every group, including its matcher, options and any extra fields.
-func manageClaude(old, desired, previous []byte, remove bool) ([]byte, error) {
-	if old == nil {
-		if remove {
-			return nil, nil
-		}
-		return desired, nil
-	}
+	remove := action == RemoveAgent
 	settings, hooks, err := readClaude(old)
 	if err != nil {
 		return nil, err
@@ -184,6 +130,9 @@ func manageClaude(old, desired, previous []byte, remove bool) ([]byte, error) {
 		}
 	}
 	if len(positions) == 0 {
+		if action == UpdateAgent {
+			return nil, errNoClaudeHooks
+		}
 		if remove {
 			return nil, nil
 		}
@@ -194,7 +143,7 @@ func manageClaude(old, desired, previous []byte, remove bool) ([]byte, error) {
 		if len(positions) != len(expected) || legacyCount != 0 && legacyCount != len(expected) {
 			return nil, conflict
 		}
-		if !remove && !update && legacyCount == 0 {
+		if action == InstallAgent || !remove && !update && legacyCount == 0 {
 			return nil, nil
 		}
 		for event, i := range positions {

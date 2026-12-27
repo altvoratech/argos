@@ -61,6 +61,14 @@ func runUninstall(flags *flag.FlagSet, args []string) error {
 	return manageAgents(*user, true, names)
 }
 
+func userRoot() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil || !filepath.IsAbs(home) || home == "/" {
+		return "", errors.New("cannot determine a safe home directory")
+	}
+	return home, nil
+}
+
 // User setup never calls project setup or loads project configuration. The
 // current checkout is inspected only for overlapping agent connections.
 func manageAgents(user, remove bool, names []string) error {
@@ -71,9 +79,9 @@ func manageAgents(user, remove bool, names []string) error {
 	var plan *setup.Plan
 	var err error
 	if user {
-		root, err = os.UserHomeDir()
-		if err != nil || !filepath.IsAbs(root) || root == "/" {
-			return errors.New("cannot determine a safe home directory")
+		root, err = userRoot()
+		if err != nil {
+			return err
 		}
 		plan = setup.NewUser(root)
 		fmt.Println("Argos — USER scope: all projects for this account, including projects without argos.toml.")
@@ -86,8 +94,10 @@ func manageAgents(user, remove bool, names []string) error {
 		plan = setup.New(root)
 		fmt.Println("Argos — PROJECT scope:", check.Clean(root))
 	}
-	verb := "Install or update"
+	action := guard.InstallAgent
+	verb := "Install"
 	if remove {
+		action = guard.RemoveAgent
 		verb = "Remove"
 		fmt.Println("Only matching Argos integrations will be removed. This does not uninstall the CLI.")
 	}
@@ -97,6 +107,10 @@ func manageAgents(user, remove bool, names []string) error {
 		for _, a := range agentChoices {
 			status := agentStatus(a.id)
 			if doctorHook(a.id, filepath.Join(root, guard.ConnectionFile(a.id, user))) {
+				if !remove {
+					fmt.Printf("%s: already connected. To refresh: argos update --user\n", a.name)
+					continue
+				}
 				status += ", Argos hook detected"
 			}
 			if p.yes(fmt.Sprintf("%s Argos for %s (%s)?", verb, a.name, status), false) {
@@ -114,18 +128,27 @@ func manageAgents(user, remove bool, names []string) error {
 	if user && !remove {
 		project := doctorRoot("")
 		for _, agent := range names {
+			if userHook(agent) {
+				fmt.Println("Already connected. To refresh: argos update --user. No changes needed.")
+				return nil
+			}
 			if !isHome(project) && doctorHook(agent, filepath.Join(project, guard.ConnectionFile(agent, false))) {
-				if !userHook(agent) {
-					return fmt.Errorf("%s already has a project hook here. To switch scopes, review argos uninstall --project %s first", agent, agent)
-				}
-				fmt.Printf("Both %s hooks detected. Refreshing only the global hook. Review the duplicate with argos setup agents.\n", agent)
+				return fmt.Errorf("%s already has a project hook here. To switch scopes, review argos uninstall --project %s first", agent, agent)
 			}
 		}
 	}
-	preview, err := guard.PlanAgents(plan, root, names, user, remove)
+	changes, err := guard.PlanAgents(plan, root, names, user, action)
 	if err != nil {
 		return err
 	}
+	question := "Apply to this project only?"
+	if user {
+		question = "Apply to ALL projects for this user?"
+	}
+	return confirmAgents(p, changes.Preview, question, "Saved agent settings. Restart the selected agents to apply the changes.", plan)
+}
+
+func confirmAgents(p *prompts, preview []string, question, success string, plans ...*setup.Plan) error {
 	if len(preview) == 0 {
 		fmt.Println("No changes needed.")
 		return nil
@@ -134,19 +157,17 @@ func manageAgents(user, remove bool, names []string) error {
 	for _, line := range preview {
 		fmt.Println("  " + check.Clean(line))
 	}
-	question := "Apply to this project only?"
-	if user {
-		question = "Apply to ALL projects for this user?"
-	}
 	if !p.yes(question, false) {
 		if p.err != nil {
 			return endPrompt(p.err)
 		}
 		return endPrompt(errCancel)
 	}
-	if err := plan.Apply(); err != nil {
-		return err
+	for _, plan := range plans {
+		if err := plan.Apply(); err != nil {
+			return err
+		}
 	}
-	fmt.Println("Saved agent settings. Restart the selected agents to apply the changes.")
+	fmt.Println(success)
 	return nil
 }

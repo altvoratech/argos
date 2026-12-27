@@ -27,7 +27,7 @@ message = "Write what changes for the user, in [Unreleased]."
 
 [[verify.together]]
 name = "usage"
-when = ["internal/cli/help.go", "internal/cli/argos.toml", "internal/config/*.go", "internal/verify/secrets.toml"]
+when = ["internal/cli/help.go", "internal/cli/*.example.toml", "internal/config/*.go", "internal/verify/secrets.toml"]
 except = ["*_test.go"]
 require = ["docs/usage.md"]
 message = "Every command and option is in the usage guide."

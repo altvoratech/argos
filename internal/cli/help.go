@@ -6,8 +6,11 @@ import (
 	"strings"
 )
 
-//go:embed argos.toml
-var template string
+//go:embed argos.example.toml
+var projectTemplate string
+
+//go:embed monitoring.example.toml
+var monitoringTemplate string
 
 func helpWord(word string) bool {
 	return word == "help" || word == "--help" || word == "-h"
@@ -44,7 +47,7 @@ Usage: argos <command> [options]
   init              Creates the configuration.
   setup [section]   Guides you through skills, Souei, agents, Git hooks and CI.
   skill             Generates the Argos skill or lists project skills.
-  update            Refreshes only the Argos-generated SKILL.md.
+  update [--user]   Previews updates to existing project or user integrations.
   help [command]    Explains a command or skill action without running it.
   validate          Checks the configuration and the variables it uses.
   doctor            Checks the installation and project requirements without writing.
@@ -93,17 +96,28 @@ Examples:
   argos help update
   argos help guard`,
 
-	"update": `Usage: argos update
+	"update": `Usage: argos update [--user] [--backup | --rollback]
 
-Refreshes .agents/skills/argos/SKILL.md from the project's argos.toml and
-the installed Argos template. Equivalent to argos skill update.
+Without --user, refreshes existing project agent hooks and the generated
+.agents/skills/argos/SKILL.md, if present. Use argos skill update for just
+the guide. With --user, checks only this account's agent integrations.
 
-Only an existing, unedited Argos guide can be updated. No package downloads,
-configuration changes, hook changes or Git operations.
+  --backup    Save one private copy of replaced files for this scope.
+              May include personal Claude settings. Not a binary backup.
+  --rollback  Restore the saved version unless files changed or were removed.
 
-  argos skill preview   Print the proposed document without writing.
-  argos skill init      Create the guide if you want one.
-  argos skill check     Check whether it matches the current configuration.`,
+Review the file list and confirm once. Enter declines. Missing integrations
+stay missing. Manual edits stop the update. Restart updated agents.
+Does not upgrade the CLI, install packages or change rules, Git hooks or CI.`,
+
+	"update --user": `Usage: argos update --user [--backup | --rollback]
+
+Refresh existing Claude Code, Oh My Pi and Pi integrations for ALL projects
+of this user. Review the file list and confirm once. Enter declines.
+No new connections or project changes. Restart affected agents.
+Use --backup to save the previous files, or --rollback to restore them.
+Backups may include Claude settings. They do not include the CLI binary.
+Use argos doctor --user to inspect, or argos setup --user to add an agent.`,
 
 	"setup": `Usage: argos setup [skills|souei|agents|hooks|ci]
        argos setup --user
@@ -123,11 +137,11 @@ Example: argos setup skills`,
 
 	"setup --user": `Usage: argos setup --user
 
-Install or refresh agent hooks for ALL projects of the current user.
+Install new agent hooks for ALL projects of the current user.
 Choose each agent separately. Enter means no. Check the file preview before
 confirming. No Git repository, project configuration or package is required.
 Use a permanent native or global installation. No project files are changed.
-See also: argos doctor --user, argos uninstall --user.`,
+See also: argos doctor --user, argos update --user, argos uninstall --user.`,
 
 	"uninstall": `Usage: argos uninstall --user|--project [claude|omp|pi]
 
@@ -168,8 +182,8 @@ Existing reach and variables rules are independent of this setting.`,
 Choose Claude Code, Oh My Pi or Pi for this Git project. Skips agents with
 user hooks to avoid duplicate prompts. If both scopes exist, offers to remove
 the project hook and keep the global hook and project rules. Adds missing
-Claude hooks without replacing other settings. Can update previous unmodified
-Argos extensions. Conflicting or edited Argos hooks stop setup.
+Claude hooks without replacing other settings. Run argos update to refresh
+existing project integrations.
 Restart your agent after confirmation.
 OMP loads the TypeScript extension itself. A native Argos installation needs
 no package.json or node_modules in the project.`,
@@ -179,14 +193,16 @@ no package.json or node_modules in the project.`,
        argos init --user
 
 Creates argos.toml in the current folder. It never replaces an existing one.
-A plain init offers guided setup in a terminal. Scripts get the plain template.
+The project starts with staged secret detection and no monitoring.
+A plain init offers guided setup in a terminal. Scripts get the project template.
 For an existing project, use argos setup.
 
   --setup   Start guided setup directly. Use this option alone.
   --guard-skills  With --skill, check the Argos guide before source writes
                   and ask you if unread. Does not connect agents.
 
-  --user    Creates ~/.config/argos/argos.toml, to watch the machine instead of a project.
+  --user    Creates ~/.config/argos/argos.toml for machine monitoring instead.
+            Starts with the root disk. Does not connect agents.
   --skill   Also creates .agents/skills/argos/SKILL.md. Does not enable enforcement.
   --souei   Enables structure checks in this project. Off by default.
             Install Souei separately: npm install --save-dev @altvoratech/souei`,
@@ -220,7 +236,7 @@ Compare it with your own guide before deciding whether to update.`,
 
 	"skill update": `Usage: argos skill update
 
-Same as argos update. Refreshes only an existing, unedited Argos-generated
+Without prompting, refreshes only an existing, unedited Argos-generated
 .agents/skills/argos/SKILL.md. Preview first with argos skill preview.`,
 
 	"skill check": `Usage: argos skill check
@@ -244,7 +260,8 @@ It does not connect to anything.`,
 	"doctor": `Usage: argos doctor [--config FILE] [--state DIR]
        argos doctor --user
 
-Use --user to inspect agent connections without requiring argos.toml.
+Use --user to check installed user integrations for available updates
+without requiring argos.toml. Project hooks are shown for comparison.
 
 Checks Argos, the configuration, state directory, tools and agent integrations.
 It does not run sensors, contact services or change files. Missing requirements
@@ -350,13 +367,13 @@ Examples:
 Without --user creates a new hook in this project only: .claude/settings.json,
 .omp/extensions/argos.ts or .pi/extensions/argos.ts. Never replaces an existing
 project file. For a guided project merge, run argos setup agents.
-With --user previews installation or refresh for ALL projects of this user.
+With --user previews installation for ALL projects of this user.
 Only confirmation saves changes. Use a permanent native or global installation.
 
 OMP loads .omp/extensions/argos.ts from the directory where you start it.
 With a native Argos binary the project needs no Node.js packages. A project
 npm installation needs its own dependencies installed before starting OMP.
-Run argos setup agents to update the project's unmodified OMP gate.
+Run argos update to refresh the project's unmodified OMP gate.
 For a single write under a create rule, OMP can remember your approval
 for that rule and folder until the session ends or context is reset.
 Other prompts apply to one action only.

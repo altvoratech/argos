@@ -213,11 +213,11 @@ func runInit(flags *flag.FlagSet, args []string) error {
 	if err != nil {
 		return err
 	}
-	_, err = f.WriteString(template)
+	_, err = f.WriteString(monitoringTemplate)
 	if err := errors.Join(err, f.Close()); err != nil {
 		return err
 	}
-	fmt.Printf("Created %s. Choose what to protect in it and run: argos check\n", file)
+	fmt.Printf("Created %s. Check the root disk with: argos check --config %q\n", file, file)
 	return nil
 }
 

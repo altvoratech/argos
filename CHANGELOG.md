@@ -8,7 +8,7 @@ First version (0.1.0), pending npm publication.
 
 ### Added
 
-- `argos setup --user` detects Claude Code, Oh My Pi and Pi and offers to connect or refresh selected agents across projects. No agent is connected by installation. `argos doctor --user` needs no project configuration. `argos uninstall --user` and `argos uninstall --project` preview removal of matching connections without uninstalling the CLI.
+- `argos setup --user` offers to connect new agents across projects. No agent is connected by installation. `argos doctor --user` checks Claude Code, Oh My Pi and Pi for available updates without a project configuration. `argos uninstall --user` and `argos uninstall --project` preview removal of matching connections without uninstalling the CLI.
 - Pi supports one-time approvals in the terminal and project skill checks. Project setup skips agents already connected for the user.
 
 - `argos setup hooks` proposes Git checks for commit messages and outgoing commits. `argos setup ci` generates a GitHub Actions workflow for locked npm projects. Neither replaces custom files. `verify --range` accepts a full all-zero base for the first push.
@@ -16,7 +16,7 @@ First version (0.1.0), pending npm publication.
 
 - `argos setup` previews and confirms project skills, Souei checks and agent connections. Run one section at a time with `setup skills`, `setup souei` or `setup agents`. New projects can use `argos init --setup` or automate source-file checks with `argos init --skill --guard-skills`.
 - `argos init --skill` and `argos skill` generate, preview, check and update a project guide without overwriting hand edits. `argos skill list` discovers local skills.
-- `argos update` refreshes only the existing generated project guide, which describes your rules without assigning work. `argos help skill <action>` explains each action.
+- `argos update` previews existing project agent hooks and the generated guide; `argos update --user` refreshes only existing user connections. Confirm once without reselecting agents. Use `--backup` to keep the previous files and `--rollback` to restore them without overwriting later edits. The CLI binary is not included.
 - Optional `[guard.skills]` rules ask you about each action without a current read. Set `on_missing = "deny"` for strict refusal. Reads expire by time, use count, document changes or context compaction. `argos doctor` reports missing skills. Update older agent hooks before enabling these rules.
 - `argos check` measures disks, HTTP services, Postgres databases and job tables once, as text or JSON, with exit codes for scripts.
 - `argos watch` keeps measuring. It projects when a disk will be full and, on Linux, names who is writing.
@@ -37,12 +37,14 @@ First version (0.1.0), pending npm publication.
 
 ### Changed
 
+- `argos init` now starts with project checks only. `argos init --user` creates a separate monitoring configuration with the root disk enabled. Neither command rewrites existing configurations.
+
 - CI and npm distribution now target Linux x64 and arm64 only. macOS support is deferred.
 
-- Denials and approval requests identify the hook as `Argos [global]` or `Argos [project]`. Refresh user hooks with `argos setup --user`, then review project hooks with `argos setup agents` and restart the agent. When both exist, project setup offers to remove the duplicate without changing project rules. Updated Pi and OMP extensions share one decision for the same live tool event.
+- Denials and approval requests identify the hook as `Argos [global]` or `Argos [project]`. Refresh user hooks with `argos update --user`, then review project hooks with `argos setup agents` and restart the agent. When both exist, project setup offers to remove the duplicate without changing project rules. Updated Pi and OMP extensions share one decision for the same live tool event.
 - `argos connect <agent> --user` now previews and asks before changing settings. Agent actions cannot manage user connections or uninstall hooks.
 
-- OMP approval prompts distinguish separate actions and share one decision for duplicate notifications of the same pending call. The main agent can request session approval for one file creation rule in one folder. Run `argos setup agents` with the same installation to update the previous unedited project extension, then restart OMP.
+- OMP approval prompts distinguish separate actions and share one decision for duplicate notifications of the same pending call. The main agent can request session approval for one file creation rule in one folder. Run `argos update` with the same installation to update the previous unedited project extension, then restart OMP.
 
 - `argos help`, project initialization and the npm package now introduce Git checks and agent permissions first. Monitoring and session analysis commands remain available. Existing configurations are unchanged.
 

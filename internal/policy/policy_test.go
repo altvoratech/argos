@@ -259,7 +259,6 @@ func TestSkillGuardCommands(t *testing.T) {
 		},
 		"ask guard-config": {
 			"argos skill init", "argos skill update", "npx @altvoratech/argos init --skill",
-			"argos update", "./launcher update", "npm run argos -- update",
 			"node_modules/.bin/argos init -skill=true", "npm exec -- argos skill update",
 			"echo x > .github/workflows/check.yml", "rm .github/workflows/ci.yaml", "mv .github/workflows saved",
 		},
@@ -269,7 +268,7 @@ func TestSkillGuardCommands(t *testing.T) {
 			"cat .github/workflows/ci.yml", "touch .github/workflows-old/ci.yml"},
 	}.verify(t, c, Rules{})
 	c.ReadOnly = true
-	table{"deny read-only": {"argos skill init", "argos init --skill", "argos update"}}.verify(t, c, Rules{})
+	table{"deny read-only": {"argos skill init", "argos init --skill", "argos skill update"}}.verify(t, c, Rules{})
 }
 
 func TestAgentIntegrations(t *testing.T) {
@@ -279,6 +278,10 @@ func TestAgentIntegrations(t *testing.T) {
 	table{
 		"deny self-defense": {
 			"argos setup --user", "argos setup agents --user", "argos --user setup",
+			"argos update", "./launcher update", "npm run argos -- update", "argos update --user",
+			"argos update --user --backup", "argos update --rollback", "argos update --rollback --user",
+			"argos --user update", "echo y | argos update -user", "npx @altvoratech/argos update --user",
+			`argos update "$scope"`, "xargs argos update",
 			"argos uninstall", "argos uninstall --project omp", "argos uninstall pi --user",
 			"argos --project uninstall claude", "argos uninstall --user",
 			"argos connect claude --user", "argos connect --user omp", "argos --user connect pi",
@@ -295,6 +298,7 @@ func TestAgentIntegrations(t *testing.T) {
 		"allow": {
 			"argos connect claude", "argos connect omp", "argos connect pi", "npm run argos -- connect pi",
 			"argos help uninstall", "argos uninstall --help", "argos uninstall --project -h",
+			"argos help update", "argos update --user --help", "argos doctor --user",
 			"argos connect pi --help", "argos setup --user --help", "echo argos uninstall --user",
 			"touch .pi/extensions/other.ts", "cat .pi/extensions/argos.ts",
 		},
@@ -315,6 +319,8 @@ func TestUserIntegrationTargets(t *testing.T) {
 			"tee ~/.omp/agent/extensions/argos.ts", "echo x > ~/.claude/settings.json",
 			"rm ~/.config/argos/integrations.json", "rm -rf ~/.config/argos",
 		},
+		"deny protected": {"rm ~/.config/argos/backups/user.argos-backup"},
+		"deny secret":    {"cat ~/.config/argos/backups/user.argos-backup"},
 	}.verify(t, c, Rules{Own: []string{
 		pi, filepath.Join(home, ".omp/agent/extensions/argos.ts"),
 		filepath.Join(home, ".claude/settings.json"), filepath.Join(home, ".config/argos"),

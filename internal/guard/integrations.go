@@ -21,14 +21,23 @@ type installation struct {
 
 func digest(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
 
-func installations(plan *setup.Plan, home string) (string, map[string]installation, error) {
+// IntegrationRecord is relative to the home directory pinned by the user plan.
+func IntegrationRecord(home string) (string, error) {
 	config, err := os.UserConfigDir()
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
 	file, err := filepath.Rel(home, filepath.Join(config, "argos", "integrations.json"))
 	if err != nil || !filepath.IsLocal(file) {
-		return "", nil, errors.New("user integration settings must be inside your home directory; check XDG_CONFIG_HOME")
+		return "", errors.New("user integration settings must be inside your home directory; check XDG_CONFIG_HOME")
+	}
+	return file, nil
+}
+
+func installations(plan *setup.Plan, home string) (string, map[string]installation, error) {
+	file, err := IntegrationRecord(home)
+	if err != nil {
+		return "", nil, err
 	}
 	data, err := plan.ReadLimit(file, 64<<10)
 	if err != nil {
@@ -50,99 +59,81 @@ func installations(plan *setup.Plan, home string) (string, map[string]installati
 	return file, installed, nil
 }
 
-// PlanAgents previews user installation, refresh or removal. Project removal
-// uses the generated templates, without leaving any record in the checkout.
-func PlanAgents(plan *setup.Plan, dir string, agents []string, user, remove bool) ([]string, error) {
+// AgentAction separates consent to connect from maintenance of existing hooks.
+type AgentAction int
+
+const (
+	InstallAgent AgentAction = iota
+	UpdateAgent
+	RemoveAgent
+)
+
+type AgentStatus string
+
+const (
+	Absent   AgentStatus = "Not installed"
+	Current  AgentStatus = "Up to date"
+	Outdated AgentStatus = "Update available"
+	Review   AgentStatus = "Manual review required"
+)
+
+type AgentPlan struct {
+	Preview []string
+	Status  map[string]AgentStatus
+}
+
+// PlanAgents also serves doctor: compare the exact files an update would
+// touch without executing any launcher or writing the plan to disk.
+func PlanAgents(plan *setup.Plan, dir string, agents []string, user bool, action AgentAction) (AgentPlan, error) {
 	var record string
 	var installed map[string]installation
+	var result AgentPlan
 	var err error
 	if user {
+		if err := CheckUserInstallation(); err != nil {
+			return result, err
+		}
 		record, installed, err = installations(plan, dir)
 		if err != nil {
-			return nil, err
+			return result, err
 		}
 	}
-	var preview []string
+	result.Status = make(map[string]AgentStatus, len(agents))
+	var conflicts []error
 	changed := false
 	for _, agent := range agents {
 		file := ConnectionFile(agent, user)
 		if file == "" {
-			return nil, errors.New("choose claude, omp or pi")
+			return result, errors.New("choose claude, omp or pi")
 		}
-		command, err := hookPath(agent, dir, user)
+		previous := installed[agent]
+		status, next, err := planAgent(plan, dir, agent, file, user, action, previous)
 		if err != nil {
-			return nil, err
+			result.Status[agent] = Review
+			conflicts = append(conflicts, fmt.Errorf("%s: %w", file, err))
+			continue
 		}
-		old, err := plan.ReadLimit(file, 1<<20)
-		if err != nil {
-			return nil, err
-		}
-		previous, tracked := installed[agent]
-		next := installation{Launcher: command}
-		desired := []byte(renderHook(agent, command, user))
-		action := "Install"
-		if remove {
-			action = "Remove"
-		} else if old != nil {
-			action = "Update"
-		}
-		var write []byte
-		var erase bool
-		switch {
-		case old == nil && remove:
-			// An extension may have already been removed by the user.
-		case agent == "claude":
-			var prior []byte
-			if tracked {
-				prior = []byte(renderHook(agent, previous.Launcher, user))
+		result.Status[agent] = status
+		if status == Outdated {
+			verb := "Update"
+			if action == RemoveAgent {
+				verb = "Remove"
+			} else if action == InstallAgent {
+				verb = "Install"
 			}
-			write, err = manageClaude(old, desired, prior, remove)
-			if err != nil {
-				return nil, fmt.Errorf("%s: %w", file, err)
-			}
-			// Delete a settings file only if we created it and the whole
-			// file is still ours. Otherwise remove matching groups only.
-			if old == nil || previous.Digest != "" && previous.Digest == digest(old) {
-				erase = remove && write != nil
-				next.Digest = previous.Digest
-				if write != nil {
-					next.Digest = digest(write)
-				}
-			}
-		default:
-			if old != nil && !bytes.Equal(old, desired) && !(tracked && previous.Digest == digest(old) && bytes.HasPrefix(old, []byte("// Created by: argos connect "+agent+"\n"))) &&
-				!previousExtension(agent, old, command) {
-				return nil, fmt.Errorf("%s differs from the generated extension; review it manually", file)
-			}
-			next.Digest = digest(desired)
-			erase = remove
-			if !remove && !bytes.Equal(old, desired) {
-				write = desired
-			}
+			result.Preview = append(result.Preview, verb+" Argos for "+agent+": "+filepath.Join(dir, file))
 		}
-		if erase {
-			err = plan.Remove(file)
-		} else if write != nil {
-			err = plan.Put(file, write)
-		}
-		if err != nil {
-			return nil, err
-		}
-		if erase || write != nil {
-			preview = append(preview, action+" Argos for "+agent+": "+filepath.Join(dir, file))
-		}
-		if user {
-			if remove && tracked {
+		if user && previous != next && (action != UpdateAgent || previous.Launcher != "") {
+			if action == RemoveAgent {
 				delete(installed, agent)
-				changed = true
-			} else if !remove && next != previous {
+			} else {
 				installed[agent] = next
-				changed = true
-				if write == nil {
-					preview = append(preview, "Register matching "+agent+" integration: "+filepath.Join(dir, file))
-				}
 			}
+			changed = true
 		}
+	}
+	if len(conflicts) != 0 {
+		return result, errors.Join(conflicts...)
 	}
 	if changed {
 		if len(installed) == 0 {
@@ -150,11 +141,78 @@ func PlanAgents(plan *setup.Plan, dir string, agents []string, user, remove bool
 		} else {
 			data, marshalErr := json.MarshalIndent(installed, "", "  ")
 			if marshalErr != nil {
-				return nil, marshalErr
+				return result, marshalErr
 			}
 			err = plan.Put(record, append(data, '\n'))
 		}
-		preview = append(preview, "Update Argos installation record: "+filepath.Join(dir, record))
+		result.Preview = append(result.Preview, "Update Argos installation record: "+filepath.Join(dir, record))
 	}
-	return preview, err
+	return result, err
+}
+
+func planAgent(plan *setup.Plan, dir, agent, file string, user bool, action AgentAction, previous installation) (AgentStatus, installation, error) {
+	old, err := plan.ReadLimit(file, 1<<20)
+	if err != nil {
+		return Review, previous, err
+	}
+	if old == nil && action != InstallAgent {
+		if action == RemoveAgent {
+			return Absent, installation{}, nil
+		}
+		return Absent, previous, nil
+	}
+	command, err := hookPath(agent, dir, user)
+	if err != nil {
+		return Review, previous, err
+	}
+	desired := []byte(renderHook(agent, command, user))
+	next := installation{Launcher: command}
+	erase := action == RemoveAgent
+	var write []byte
+	if agent == "claude" {
+		var prior []byte
+		if previous.Launcher != "" && previous.Launcher != command {
+			prior = []byte(renderHook(agent, previous.Launcher, user))
+		}
+		write, err = manageClaude(old, desired, prior, action)
+		if errors.Is(err, errNoClaudeHooks) {
+			return Absent, previous, nil
+		}
+		if err != nil {
+			return Review, previous, err
+		}
+		if write == nil {
+			if erase {
+				return Absent, installation{}, nil
+			}
+			return Current, previous, nil
+		}
+		// Only remove an entire settings file if we created it and it is
+		// still unchanged. Otherwise replace just the matching groups.
+		if old == nil || previous.Digest != "" && previous.Digest == digest(old) {
+			next.Digest = digest(write)
+		} else {
+			erase = false
+		}
+	} else {
+		same := bytes.Equal(old, desired)
+		if old != nil && !same && !(previous.Digest != "" && previous.Digest == digest(old) &&
+			bytes.HasPrefix(old, []byte("// Created by: argos connect "+agent+"\n"))) && !previousExtension(agent, old, command) {
+			return Review, previous, errors.New("differs from the generated extension; review it manually")
+		}
+		if !erase && (same || old != nil && action == InstallAgent) {
+			return Current, previous, nil
+		}
+		next.Digest = digest(desired)
+		write = desired
+	}
+	if action == RemoveAgent {
+		next = installation{}
+	}
+	if erase {
+		err = plan.Remove(file)
+	} else {
+		err = plan.Put(file, write)
+	}
+	return Outdated, next, err
 }

@@ -40,11 +40,19 @@ func runDoctor(flags *flag.FlagSet, args []string) error {
 		if o.file != "" || o.state != "" {
 			return errors.New("use argos doctor --user without --config or --state")
 		}
-		if _, err := os.UserHomeDir(); err != nil {
+		home, err := userRoot()
+		if err != nil {
 			return err
 		}
 		fmt.Println("User agent integrations (all projects). Project hooks shown for comparison only.")
-		doctorAgents(doctorRoot(""), nil)
+		changes, err := agentUpdates(setup.NewUser(home), home, true)
+		doctorAgents(doctorRoot(""), nil, changes.Status)
+		if err != nil {
+			return err
+		}
+		if len(changes.Preview) > 0 {
+			fmt.Println("Review available updates with: argos update --user")
+		}
 		return nil
 	}
 
@@ -147,7 +155,7 @@ func runDoctor(flags *flag.FlagSet, args []string) error {
 	if info, err := os.Lstat(filepath.Join(root, skills.GeneratedPath)); err == nil && info.Mode().IsRegular() {
 		warnRoot(root, c, skills.GeneratedPath)
 	}
-	doctorAgents(root, c)
+	doctorAgents(root, c, nil)
 	if failed {
 		return errors.New("doctor found unmet requirements")
 	}
@@ -257,7 +265,7 @@ func userHook(agent string) bool {
 	return doctorHook(agent, filepath.Join(home, guard.ConnectionFile(agent, true)))
 }
 
-func doctorAgents(root string, c *config.Config) {
+func doctorAgents(root string, c *config.Config, status map[string]guard.AgentStatus) {
 	home := isHome(root)
 	for _, choice := range agentChoices {
 		agent := choice.id
@@ -268,12 +276,16 @@ func doctorAgents(root string, c *config.Config) {
 			hooks = append(hooks, "project")
 			warnRoot(root, c, project)
 		}
-		if userHook(agent) {
+		state := status[agent]
+		if state == guard.Current || state == guard.Outdated || (state == "" || state == guard.Review) && userHook(agent) {
 			hooks = append(hooks, "user")
 		}
 		detail := "no Argos hook detected"
 		if len(hooks) > 0 {
 			detail = "Argos hook: " + strings.Join(hooks, ", ")
+		}
+		if state != "" {
+			detail += "; user: " + string(state)
 		}
 		fmt.Printf("optional %s: %s; %s\n", agent, install, detail)
 		if len(hooks) == 2 {

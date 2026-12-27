@@ -150,7 +150,7 @@ func newSetup(root string, init bool) (*projectSetup, error) {
 	}
 	s.before = data
 	if data == nil {
-		data = []byte(template)
+		data = []byte(projectTemplate)
 	} else if init {
 		return nil, errors.New("argos.toml already exists. Use: argos setup")
 	}
@@ -194,6 +194,10 @@ func interactive(root, topic string, init, offer bool) error {
 						s.remove = append(s.remove, agent.id)
 					}
 				}
+				continue
+			}
+			if doctorHook(agent.id, filepath.Join(root, guard.ConnectionFile(agent.id, false))) {
+				fmt.Printf("%s: already connected. To refresh: argos update\n", agent.name)
 				continue
 			}
 			if p.yes("Connect "+agent.name+" ("+agentStatus(agent.id)+")?", false) {
@@ -297,7 +301,7 @@ func (s *projectSetup) apply(p *prompts) error {
 	if s.config != nil {
 		data := s.before
 		if data == nil {
-			data = []byte(template)
+			data = []byte(projectTemplate)
 		}
 		opts := s.opts
 		if opts.Enabled != nil || opts.OnMissing != "" || opts.Structure != nil || opts.Files != nil {
@@ -316,7 +320,7 @@ func (s *projectSetup) apply(p *prompts) error {
 				return err
 			}
 			if s.before == nil {
-				preview = append(preview, "Create argos.toml (disk check and staged secret detection)")
+				preview = append(preview, "Create argos.toml (staged secret detection)")
 			} else {
 				preview = append(preview, "Update argos.toml")
 			}
@@ -362,11 +366,11 @@ func (s *projectSetup) apply(p *prompts) error {
 		}
 	}
 	if len(s.remove) > 0 {
-		changes, err := guard.PlanAgents(s.plan, s.root, s.remove, false, true)
+		changes, err := guard.PlanAgents(s.plan, s.root, s.remove, false, guard.RemoveAgent)
 		if err != nil {
 			return err
 		}
-		for _, change := range changes {
+		for _, change := range changes.Preview {
 			preview = append(preview, check.Clean(change)+" (keep global hook)")
 		}
 	}
@@ -382,7 +386,7 @@ func (s *projectSetup) apply(p *prompts) error {
 			if changed {
 				action := "add project hooks"
 				if agent != "claude" {
-					action = "install or update the Argos approval gate"
+					action = "install the Argos approval gate"
 				}
 				preview = append(preview, "Connect "+agent+" in "+file+" ("+action+")")
 				warnRoot(s.root, s.config, file)

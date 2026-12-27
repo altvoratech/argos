@@ -64,6 +64,27 @@ type ErrExists struct{ File, Content string }
 
 func (e ErrExists) Error() string { return e.File + " already exists and was not changed" }
 
+const launcher = "node_modules/@altvoratech/argos/bin/argos.js"
+
+// CheckUserInstallation also gates rollback, which restores a saved
+// launcher rather than rendering a new one.
+func CheckUserInstallation() error {
+	binary, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	prefix, _, installed := strings.Cut(binary, "/node_modules/")
+	if installed {
+		// npm -g installs under <prefix>/lib/node_modules. A project
+		// dependency must never control hooks for other repositories.
+		installedBin, err := filepath.EvalSymlinks(filepath.Join(filepath.Dir(prefix), "bin", "argos"))
+		if filepath.Base(prefix) != "lib" || err != nil || installedBin != filepath.Join(prefix, launcher) {
+			return errors.New("--user needs a permanent native or global installation, not a project dependency")
+		}
+	}
+	return nil
+}
+
 // A project installed with npm can move between machines and architectures.
 // Bind its hooks to the scoped launcher, not the platform package or the PATH.
 func hookPath(agent, root string, user bool) (string, error) {
@@ -74,16 +95,7 @@ func hookPath(agent, root string, user bool) (string, error) {
 	if strings.Contains(binary, "/_npx/") {
 		return "", errors.New("connect needs a permanent installation, not the npx cache")
 	}
-	const launcher = "node_modules/@altvoratech/argos/bin/argos.js"
 	prefix, _, installed := strings.Cut(binary, "/node_modules/")
-	if installed && user {
-		// npm -g installs under <prefix>/lib/node_modules on Linux and macOS.
-		// Never let a project dependency control hooks for other repositories.
-		installedBin, binErr := filepath.EvalSymlinks(filepath.Join(filepath.Dir(prefix), "bin", "argos"))
-		if filepath.Base(prefix) != "lib" || binErr != nil || installedBin != filepath.Join(prefix, launcher) {
-			return "", errors.New("--user needs a permanent native or global installation, not a project dependency")
-		}
-	}
 	if installed && !user && prefix == root {
 		if _, err := exec.LookPath(filepath.Join(root, launcher)); err != nil {
 			return "", fmt.Errorf("cannot run the project's Argos: %w", err)
@@ -168,11 +180,12 @@ func PlanConnection(plan *setup.Plan, agent, dir string, merge bool) (string, bo
 			return file, false, nil
 		}
 		if agent != "claude" {
-			if !previousExtension(agent, old, command) {
-				return "", false, fmt.Errorf("%s already exists and differs. Compare with: argos connect %s", file, agent)
+			if previousExtension(agent, old, command) {
+				return "", false, fmt.Errorf("%s is outdated. Run: argos update", file)
 			}
+			return "", false, fmt.Errorf("%s already exists and differs. Compare with: argos connect %s", file, agent)
 		} else {
-			merged, err := mergeClaude(old, []byte(content))
+			merged, err := manageClaude(old, []byte(content), nil, InstallAgent)
 			if err != nil || merged == nil {
 				return file, false, err
 			}

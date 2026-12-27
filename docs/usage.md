@@ -8,14 +8,14 @@ Install the CLI with `npm install --global @altvoratech/argos` or use a native b
 
 Choose **one scope per agent**. No integration is selected by default. Detection checks `PATH` and existing hook files; it does not launch an agent. A tool opened by an IDE can still be selected if it is not on `PATH`.
 
-| Scope | Install or refresh | Inspect | Disconnect |
-|---|---|---|---|
-| Only this Git checkout | `argos setup agents` | `argos doctor` | `argos uninstall --project` |
-| All projects of the current user | `argos setup --user` | `argos doctor --user` | `argos uninstall --user` |
+| Scope | Install | Inspect | Refresh | Disconnect |
+|---|---|---|---|---|
+| Only this Git checkout | `argos setup agents` | `argos doctor` | `argos update` | `argos uninstall --project` |
+| All projects of the current user | `argos setup --user` | `argos doctor --user` | `argos update --user` | `argos uninstall --user` |
 
 Run these commands in your own terminal. `--user` is never inferred from a global binary. The user wizard works outside Git, without `argos.toml`. It does not create a project file, install packages or modify Git hooks. `argos init --user` is a different command: it creates a monitoring configuration, not agent connections.
 
-Enter skips each agent and declines final confirmation. Check the scope and paths before answering `y`. Type `q` to cancel. To select a single agent directly, use `argos connect pi --user` or `argos uninstall --user pi` (also `claude` and `omp`). Restart selected agents after saving. Repeat setup after updating or moving the binary. `argos update` only refreshes a project guide.
+Enter skips each agent and declines final confirmation. Check the scope and paths before answering `y`. Type `q` to cancel. To select a single agent directly, use `argos connect pi --user` or `argos uninstall --user pi` (also `claude` and `omp`). Restart selected agents after saving. After upgrading Argos, use [update](#argos-update) instead of repeating setup.
 
 | Agent | User file | Project file |
 |---|---|---|
@@ -31,8 +31,8 @@ Project setup skips agents already connected at user scope. User setup checks fo
 
 `Argos [global] (secret)` means the user hook blocked the request. `Argos [project] (create/review)` means the project hook asked. The label identifies the connection, **not where the rule was defined**. Generated hooks pass `--scope=global` or `--scope=project` to `argos guard`. Older or manual hooks without a scope remain unlabeled.
 
-1. Refresh existing user hooks with `argos setup --user`. No project file changes.
-2. Run `argos doctor --user` in each affected checkout. If both scopes appear, run `argos setup agents` there. It offers to remove the duplicate project hook, not the global one. Review tracked files before confirming; teammates might still use them. Project-only users can refresh their hook here instead.
+1. Refresh existing user hooks with `argos update --user`. No project file changes.
+2. Run `argos doctor --user` in each affected checkout. If both scopes appear, run `argos setup agents` there. It offers to remove the duplicate project hook, not the global one. Review tracked files before confirming; teammates might still use them. Project-only users can refresh their hook with `argos update`.
 3. Restart the agent. A global connection enforces the checkout's `argos.toml` without a project hook.
 
 Updated OMP and Pi extensions share one decision when both receive the same live tool event. The label shows which extension handled it first. Separate processes (including Claude Code hooks) and older extensions cannot share this in-memory decision. Consolidate their hooks as above. A file on disk alone never disables a running check.
@@ -81,11 +81,13 @@ The wizard shows the project directory and detects languages from local manifest
 
 - **Skills:** choose whether to check reads, then `ask` or `deny` when a read is missing. These two settings apply to **all** skill rules. Choose source files, all files (`**`) or comma-separated [file patterns](#verify) such as `src/**, tests/*.go` for the `argos` write rule. The source option shows its patterns before you choose; without a known manifest it suggests `src/**`. Setup offers to keep existing patterns and leaves other rules intact. A new rule needs a guide: if absent, its creation is included in the preview. You can also generate or refresh the guide without enabling checks.
 - **Souei:** toggle `verify.structure`. Other `reach` and `variables` rules keep their own Souei requirement. Install the scanner separately if needed. If your guide is out of date afterwards, use `argos update`.
-- **Agents:** use the Git project root. Select agents individually. Setup can add missing Claude hooks and refresh the previous unmodified OMP extension with the same installation. Choosing no skips installation; it does not disconnect existing agents. See [agent integrations](#agent-integrations) for user scope and removal.
+- **Agents:** use the Git project root. Select new agents individually. Setup skips existing connections. Choosing no skips installation; it does not disconnect existing agents. See [agent integrations](#agent-integrations) for updates, user scope and removal.
 
 [Git hooks](#git-hooks) and [CI](#ci) are separate choices in Git projects. They require `[verify]`. If one choice conflicts with an existing file or a missing dependency, nothing in that preview is applied. Setup warns about generated paths outside `verify.root` but never adds exceptions. To keep the guide and OMP extension local, you can ignore exactly `/.agents/skills/argos/SKILL.md` and `/.omp/extensions/argos.ts` in the root `.gitignore`. This does not untrack files or ignore other files in those directories.
 
 A new project can start with `argos init --setup`. Plain `argos init` offers the wizard when both input and output are terminals. Declining that offer creates only `argos.toml`. Without a terminal or with explicit project options, initialization does not ask questions. Existing projects use `argos setup` instead. Setup never edits the user configuration and preserves unrelated TOML settings and comments. It stops rather than replacing an edited guide or writing through a symlink.
+
+The project file starts with staged secret detection and examples of Git and agent rules. It does not configure machine monitoring. For monitoring, run `argos init --user` separately. Its file starts with the root disk and includes examples for notifications, HTTP, Postgres and job queues. From inside a configured project, use `argos check --config "${XDG_CONFIG_HOME:-$HOME/.config}/argos/argos.toml"` to check the machine instead. Existing configurations can still combine both sets of options.
 
 For automation:
 
@@ -112,7 +114,7 @@ argos skill list       # installed project skills; add --json for name and path
 argos skill preview    # inspect the Markdown before writing
 argos skill init       # create .agents/skills/argos/SKILL.md
 argos skill check      # compare the guide with the current configuration
-argos update           # refresh an unmodified Argos-generated guide
+argos skill update     # refresh only the generated guide, without prompting
 ```
 
 The guide follows the [Agent Skills format](https://agentskills.io/specification). It describes the project's checks and restrictions without calling an AI service. It grants no permissions, installs no hooks and does not turn on enforcement. Review it before sharing. Run `check` after changing `argos.toml`: a missing, edited or outdated guide exits with 1; an operational error exits with 3. Argos does not replace a handwritten or locally edited guide. Save your edits separately before regenerating it. `--user` is not a project.
@@ -121,7 +123,21 @@ The guide follows the [Agent Skills format](https://agentskills.io/specification
 
 ## `argos update`
 
-After a configuration change or an Argos upgrade, `argos update` refreshes **only** the existing `.agents/skills/argos/SKILL.md` from the project's `argos.toml` and the installed template. `argos skill update` does the same. Neither command updates npm packages, modifies your rules or hooks, or stages files. An up-to-date guide is not rewritten. A missing guide stays missing until you choose `argos skill init`. A manual edit or a linked destination stops the update.
+Upgrading the CLI with npm or `go build` does not rewrite agent settings. Run the new executable yourself in a terminal:
+
+```sh
+argos doctor --user           # compare user hooks with this installation, without writing
+argos update --user --backup  # preview existing user hooks and save the previous files
+argos update --user --rollback # restore those files if needed
+```
+
+Omit `--user` for **this project only**: existing agent hooks and the optional `.agents/skills/argos/SKILL.md` generated from `argos.toml`. Use the same project installation that created the hooks. User updates can also follow a moved launcher recorded by user setup. A project dependency cannot manage user hooks.
+
+`update` shows what is current, missing, outdated or needs manual review. Review all paths and confirm once. Enter declines. No changes means no prompt. Missing connections stay missing even when an installation record remains. Edited extensions, incomplete Claude hooks, edited guides or unsafe destinations stop the update. Unrelated Claude settings are preserved. Restart affected agents. Neither scope changes the binary, packages, project rules, Git hooks, CI or the Git index.
+
+**Optional recovery:** `--backup` saves one previous version per project path and one for the user, under `$XDG_CONFIG_HOME/argos/backups/` (normally `~/.config/argos/backups/`). A confirmed update with changes replaces that scope's previous backup before writing the new files. If saving fails, no target changes. Backups are private files, not encrypted: they can contain the entire Claude settings file, including personal credentials. Never share or commit them.
+
+Use `argos update --rollback` with the same scope to preview and confirm restoration. It refuses to overwrite later edits or recreate removed files. It cannot restore a replaced CLI binary, so keep the previous executable separately if needed. Without `--backup`, no new recovery copy is saved. `argos skill update` remains the noninteractive guide-only command.
 
 The guide describes your checks; it does not decide what work an agent should do. A finding is not authorization to fix it. If a check conflicts with the requested scope, the decision is yours.
 
@@ -387,7 +403,7 @@ The agent should read the indicated `SKILL.md` in full with the read tool. A req
 
 A one-time approval is not evidence of a read. The next matching action asks again unless the agent reads the guide. Other restrictions, such as a read-only request, still apply. If no one can approve, the agent cannot proceed without the read.
 
-Upgrade older integrations with `argos connect` and merge the new hooks or replace the generated extension, then restart the agent. Keep `PostToolUse`, compaction and session-end events as well as the original hooks. Without a successful post-read event, `on_missing` continues to apply. Without compaction events, Argos cannot detect a compacted context. Confirm the setup in a temporary checkout before enabling broad rules.
+Upgrade existing integrations with [update](#argos-update), then restart the agent. Keep `PostToolUse`, compaction and session-end events as well as the original hooks. Without a successful post-read event, `on_missing` continues to apply. Without compaction events, Argos cannot detect a compacted context. Confirm the setup in a temporary checkout before enabling broad rules.
 
 ### `[judge]`
 
@@ -570,7 +586,8 @@ Connected agents send tool calls to Argos before execution. Routine actions proc
 | Programs that delete files or write to a path that cannot be seen | Asks |
 | New files under `[[guard.create]]` | Asks |
 | Running `argos guard` from inside the agent | Refuses |
-| Running guided `argos setup`, `argos init --setup`, `argos connect --user` or `argos uninstall` from inside the agent | Refuses; manage connections yourself |
+| Running guided `argos setup`, `argos init --setup`, `argos connect --user`, `argos update` or `argos uninstall` from inside the agent | Refuses; manage connections yourself |
+| Reading an Argos recovery file (`*.argos-backup`) | Refuses; the backup can contain private settings |
 | Generating or updating the Argos guide from the agent | Asks |
 | Access covered by `[[guard.skills.require]]` without a valid read | Asks you once per action, or refuses with `on_missing = "deny"` |
 | Changing a required skill, agent hook or `argos.toml` while skill rules are enabled | Refuses; make these changes yourself outside the agent |

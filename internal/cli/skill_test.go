@@ -68,11 +68,9 @@ func TestSkillInProjectWithoutGit(t *testing.T) {
 	}
 }
 
-func TestUpdateOnlyRefreshesAnExistingGeneratedGuide(t *testing.T) {
+func TestUpdatePreservesMissingAndEditedGuides(t *testing.T) {
 	project(t, "version=1\n[verify]\n")
-	if _, err := output(t, "update"); err == nil || !strings.Contains(err.Error(), "argos skill init") {
-		t.Fatalf("missing guide: %v", err)
-	}
+	guided(t, "", "update")
 	if _, err := os.Stat(".agents"); !os.IsNotExist(err) {
 		t.Fatal("update opted the project into guide generation")
 	}
@@ -90,9 +88,12 @@ func TestUpdateOnlyRefreshesAnExistingGeneratedGuide(t *testing.T) {
 	if err != nil || !strings.Contains(preview, "project.txt") {
 		t.Fatalf("preview: %q, %v", preview, err)
 	}
-	if _, err := output(t, "update"); err != nil {
-		t.Fatal(err)
+	before := setupFile(t, skills.GeneratedPath)
+	guided(t, "\n", "update")
+	if !bytes.Equal(before, setupFile(t, skills.GeneratedPath)) {
+		t.Fatal("updated the guide without confirmation")
 	}
+	guided(t, "y\n", "update")
 	if got, err := os.ReadFile(skills.GeneratedPath); err != nil || string(got) != preview {
 		t.Fatalf("guide differs from preview: %s, %v", got, err)
 	}

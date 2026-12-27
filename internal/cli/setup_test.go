@@ -125,7 +125,8 @@ func TestSetupAgentsAndSoueiAreIndependent(t *testing.T) {
 	if !doctorHook("omp", ".omp/extensions/argos.ts") || !bytes.Equal(before, setupFile(t, config.FileName)) {
 		t.Fatal("agent setup missing or changed the configuration")
 	}
-	guided(t, "y\ny\nn\n", "setup", "agents")
+	guided(t, "n\n", "setup", "agents")
+	noSetupFile(t, ".pi")
 	if !bytes.Equal(updated, setupFile(t, ".claude/settings.json")) {
 		t.Fatal("second setup duplicated hooks")
 	}

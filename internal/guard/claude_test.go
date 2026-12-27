@@ -34,7 +34,7 @@ func TestClaudeUserLifecyclePreservesSettings(t *testing.T) {
 		}
 		return result
 	}
-	installed, err := manageClaude(initial, first, nil, false)
+	installed, err := manageClaude(initial, first, nil, InstallAgent)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestClaudeUserLifecyclePreservesSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	updated, err := manageClaude(data, next, first, false)
+	updated, err := manageClaude(data, next, first, UpdateAgent)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,10 +61,10 @@ func TestClaudeUserLifecyclePreservesSettings(t *testing.T) {
 	if !reflect.DeepEqual(decode(updated), want) {
 		t.Fatalf("update did not replace just the generated groups in place: %s", updated)
 	}
-	if change, err := manageClaude(updated, next, next, false); err != nil || change != nil {
+	if change, err := manageClaude(updated, next, next, UpdateAgent); err != nil || change != nil {
 		t.Fatalf("repeat install changed settings: %s, %v", change, err)
 	}
-	removed, err := manageClaude(updated, first, next, true)
+	removed, err := manageClaude(updated, first, next, RemoveAgent)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestClaudeUserLifecyclePreservesSettings(t *testing.T) {
 	if !reflect.DeepEqual(decode(removed), want) {
 		t.Fatalf("uninstall changed personal settings: %s", removed)
 	}
-	if change, err := manageClaude(removed, first, nil, true); err != nil || change != nil {
+	if change, err := manageClaude(removed, first, nil, RemoveAgent); err != nil || change != nil {
 		t.Fatalf("repeat uninstall changed settings: %s, %v", change, err)
 	}
 }
@@ -83,34 +83,34 @@ func TestClaudeUserAdoptsOnlyCompleteLegacyHooks(t *testing.T) {
 	desired := userClaudeTemplate("/opt/argos")
 	legacy := []byte(strings.ReplaceAll(claude, `"ARGOS_PATH"`, `"/opt/argos"`))
 	for _, tracked := range [][]byte{nil, desired} {
-		upgrade, err := manageClaude(legacy, desired, tracked, false)
+		upgrade, err := manageClaude(legacy, desired, tracked, UpdateAgent)
 		if err != nil || !HasClaudeHook(upgrade) {
 			t.Fatalf("cannot upgrade previous Claude hooks: %v", err)
 		}
-		if changed, err := manageClaude(upgrade, desired, desired, false); err != nil || changed != nil {
+		if changed, err := manageClaude(upgrade, desired, desired, UpdateAgent); err != nil || changed != nil {
 			t.Fatalf("scoped upgrade was not idempotent: %v", err)
 		}
 	}
 	project := []byte(renderHook("claude", `"/opt/argos"`, false))
-	upgrade, err := mergeClaude(legacy, project)
+	upgrade, err := manageClaude(legacy, project, nil, UpdateAgent)
 	if err != nil || !HasClaudeHook(upgrade) {
 		t.Fatalf("cannot upgrade previous project hooks: %v", err)
 	}
-	if _, err := manageClaude(upgrade, project, nil, true); err != nil {
+	if _, err := manageClaude(upgrade, project, nil, RemoveAgent); err != nil {
 		t.Fatalf("upgrade left duplicate or inconsistent project groups: %v", err)
 	}
-	if change, err := manageClaude(project, desired, nil, true); err == nil || change != nil {
+	if change, err := manageClaude(project, desired, nil, RemoveAgent); err == nil || change != nil {
 		t.Fatal("removed the wrong scope")
 	}
-	if change, err := manageClaude(desired, desired, nil, false); err != nil || change != nil {
+	if change, err := manageClaude(desired, desired, nil, InstallAgent); err != nil || change != nil {
 		t.Fatalf("legacy install was not recognized: %s, %v", change, err)
 	}
-	removed, err := manageClaude(desired, desired, nil, true)
+	removed, err := manageClaude(desired, desired, nil, RemoveAgent)
 	var settings struct{ Hooks map[string]any }
 	if err != nil || json.Unmarshal(removed, &settings) != nil || len(settings.Hooks) != 0 {
 		t.Fatalf("legacy uninstall left hooks: %s, %v", removed, err)
 	}
-	if change, err := manageClaude(nil, desired, nil, true); err != nil || change != nil {
+	if change, err := manageClaude(nil, desired, nil, RemoveAgent); err != nil || change != nil {
 		t.Fatalf("uninstall created settings: %s, %v", change, err)
 	}
 }
@@ -118,13 +118,13 @@ func TestClaudeUserAdoptsOnlyCompleteLegacyHooks(t *testing.T) {
 func TestClaudeTrackedInstallation(t *testing.T) {
 	previous := userClaudeTemplate("/opt/my-launcher")
 	desired := userClaudeTemplate("/new/argos")
-	if got, err := manageClaude(nil, desired, previous, false); err != nil || !bytes.Equal(got, desired) {
+	if got, err := manageClaude(nil, desired, previous, InstallAgent); err != nil || !bytes.Equal(got, desired) {
 		t.Fatalf("missing settings were not recreated with the new launcher: %s, %v", got, err)
 	}
 	partial := []byte(`{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"/opt/my-launcher","args":["guard"],"timeout":20}]}]}}`)
-	for _, remove := range []bool{false, true} {
-		if change, err := manageClaude(partial, desired, previous, remove); err == nil || change != nil {
-			t.Fatalf("remove=%v: partial tracked installation changed: %s, %v", remove, change, err)
+	for _, action := range []AgentAction{InstallAgent, UpdateAgent, RemoveAgent} {
+		if change, err := manageClaude(partial, desired, previous, action); err == nil || change != nil {
+			t.Fatalf("action=%v: partial tracked installation changed: %s, %v", action, change, err)
 		}
 	}
 }
@@ -153,10 +153,10 @@ func TestClaudeUserRefusesConflicts(t *testing.T) {
 		"malformed JSON":  `{"private":`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			for _, remove := range []bool{false, true} {
-				change, err := manageClaude([]byte(old), desired, nil, remove)
+			for _, action := range []AgentAction{InstallAgent, UpdateAgent, RemoveAgent} {
+				change, err := manageClaude([]byte(old), desired, nil, action)
 				if err == nil || change != nil || strings.Contains(err.Error(), "private") {
-					t.Fatalf("remove=%v: expected a safe conflict, got %s, %v", remove, change, err)
+					t.Fatalf("action=%v: expected a safe conflict, got %s, %v", action, change, err)
 				}
 			}
 		})

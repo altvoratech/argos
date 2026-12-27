@@ -140,6 +140,101 @@ func TestConsolidateAgentHooks(t *testing.T) {
 	}
 }
 
+func legacySettings(t *testing.T, file, scope string) []byte {
+	t.Helper()
+	current := string(setupFile(t, file))
+	old := strings.ReplaceAll(current, `["guard", "--scope=`+scope+`"]`, `["guard"]`)
+	if old == current {
+		t.Fatal("expected scoped Claude hooks")
+	}
+	old = strings.Replace(old, "{", `{"theme":"personal-theme",`, 1)
+	doctorFile(t, file, old, 0o600)
+	return []byte(old)
+}
+
+func TestUpdateUserDoesNotReconnectRemovedAgents(t *testing.T) {
+	home := isolatedHome(t)
+	t.Chdir(home)
+	guided(t, "", "update", "--user")
+	noSetupFile(t, "config")
+	noSetupFile(t, ".claude")
+	guided(t, "y\ny\ny\ny\n", "setup", "--user")
+	const settings = ".claude/settings.json"
+	const omp = ".omp/agent/extensions/argos.ts"
+	const record = "config/argos/integrations.json"
+	before := legacySettings(t, settings, "global")
+	metadata := setupFile(t, record)
+	if err := os.Remove(omp); err != nil {
+		t.Fatal(err)
+	}
+	report := guided(t, "", "doctor", "--user")
+	for _, text := range []string{"Update available", "Not installed", "Up to date", "argos update --user"} {
+		if !strings.Contains(report, text) {
+			t.Fatalf("missing %s: %s", text, report)
+		}
+	}
+	if _, err := output(t, "update"); err == nil {
+		t.Fatal("treated home as a project")
+	}
+	guided(t, "n\n", "setup", "--user")
+	for _, answer := range []string{"\n", "n\n", "q\n", ""} {
+		stdin(t, answer)
+		out, err := output(t, "update", "--user")
+		if (err != nil) != (answer == "") || strings.Contains(out, "personal-theme") ||
+			!bytes.Equal(before, setupFile(t, settings)) || !bytes.Equal(metadata, setupFile(t, record)) {
+			t.Fatalf("unconfirmed update: %s %v", out, err)
+		}
+	}
+	out := guided(t, "y\n", "update", "--user")
+	after := string(setupFile(t, settings))
+	if !strings.Contains(after, "--scope=global") || !strings.Contains(after, "personal-theme") || strings.Count(out, "(y/n)") != 1 {
+		t.Fatalf("expected one confirmed merge: %s", out)
+	}
+	noSetupFile(t, omp)
+	guided(t, "", "update", "--user")
+	const personal = `{"theme":"personal-theme"}`
+	doctorFile(t, settings, personal, 0o600)
+	guided(t, "", "update", "--user")
+	if string(setupFile(t, settings)) != personal {
+		t.Fatal("restored manually removed Claude hooks")
+	}
+	noSetupFile(t, omp)
+}
+
+func TestUpdateProjectPreviewsGuideAndHookTogether(t *testing.T) {
+	newRepo(t, "")
+	home := isolatedHome(t)
+	guided(t, "y\nn\nn\ny\n", "setup", "agents")
+	guided(t, "", "skill", "init")
+	const settings = ".claude/settings.json"
+	const guide = ".agents/skills/argos/SKILL.md"
+	old := legacySettings(t, settings, "project")
+	before := setupFile(t, guide)
+	doctorFile(t, "argos.toml", "version=1\n[verify]\nrequired=['example.txt']\n", 0o600)
+	global := filepath.Join(home, settings)
+	doctorFile(t, global, string(old), 0o600)
+	guided(t, "n\n", "update")
+	if !bytes.Equal(before, setupFile(t, guide)) || !bytes.Equal(old, setupFile(t, settings)) {
+		t.Fatal("declined project update wrote files")
+	}
+	doctorFile(t, ".pi/extensions/argos.ts", "personal extension", 0o600)
+	stdin(t, "y\n")
+	if _, err := output(t, "update"); err == nil || !bytes.Equal(old, setupFile(t, settings)) || !bytes.Equal(before, setupFile(t, guide)) {
+		t.Fatal("conflicting extension allowed a partial update")
+	}
+	if err := os.Remove(".pi/extensions/argos.ts"); err != nil {
+		t.Fatal(err)
+	}
+	out := guided(t, "y\n", "update")
+	if strings.Count(out, "(y/n)") != 1 || !bytes.Contains(setupFile(t, settings), []byte("--scope=project")) ||
+		!bytes.Contains(setupFile(t, guide), []byte("example.txt")) || !bytes.Equal(setupFile(t, global), old) {
+		t.Fatalf("scope or confirmation mismatch: %s", out)
+	}
+	noSetupFile(t, ".omp")
+	noSetupFile(t, ".pi/extensions/argos.ts")
+	guided(t, "", "update")
+}
+
 func TestHookScopeIsNotAnEventField(t *testing.T) {
 	t.Chdir(t.TempDir())
 	isolatedHome(t)
@@ -171,7 +266,7 @@ func TestUserIntegrationsRefuseEditedFilesAtomically(t *testing.T) {
 	if err := os.WriteFile(pi, personal, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, command := range []string{"setup", "uninstall"} {
+	for _, command := range []string{"update", "uninstall"} {
 		stdin(t, "y\ny\ny\ny\n")
 		if _, err := output(t, command, "--user"); err == nil || !strings.Contains(err.Error(), ".pi/") {
 			t.Fatalf("%s ignored edited Pi extension: %v", command, err)

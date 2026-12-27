@@ -12,20 +12,6 @@ import (
 	"github.com/altvoratech/argos/internal/skills"
 )
 
-func runUpdate(flags *flag.FlagSet, args []string) error {
-	if err := flags.Parse(args); err != nil {
-		return err
-	}
-	if flags.NArg() != 0 {
-		return errors.New("update takes no positional arguments. See: argos help update")
-	}
-	root, err := skillRoot(false)
-	if err != nil {
-		return err
-	}
-	return projectSkill(root, "update")
-}
-
 func runSkill(flags *flag.FlagSet, args []string) error {
 	json := flags.Bool("json", false, "")
 	names, err := mixed(flags, args)

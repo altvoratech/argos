@@ -98,7 +98,7 @@ Veja exemplos de scripts, hooks, CI e soluções de problemas no [guia de uso](d
 
 O [Souei](https://github.com/altvoratech/souei) é opcional. Para conferir as importações, use `argos init --souei` no lugar de `argos init` ou defina `structure = true` em `[verify]` num projeto existente. Instale o Souei separadamente.
 
-A [configuração guiada](docs/usage.md#argos-setup) permite escolher skills, Souei e conexões de agentes. `argos setup hooks` propõe verificações do Git para commits e pushes. `argos setup ci` propõe um fluxo do GitHub Actions para projetos npm. Revise as alterações antes de salvar. `argos update` atualiza apenas o guia gerado.
+A [configuração guiada](docs/usage.md#argos-setup) permite escolher skills, Souei e conexões de agentes. `argos setup hooks` propõe verificações do Git para commits e pushes. `argos setup ci` propõe um fluxo do GitHub Actions para projetos npm. Revise as alterações antes de salvar.
 
 Escolha no `argos.toml` o que proteger:
 
@@ -129,7 +129,8 @@ Versione as regras com o projeto. Para aplicá-las automaticamente, configure os
 | Hooks do Git e CI | `argos verify` confere commits e pushes pelas regras do projeto |
 | Terminal e agentes | `argos impact` mostra páginas e áreas afetadas com o Souei |
 | Antes de um agente agir | `argos setup agents` para um projeto, `argos setup --user` para todos os projetos |
-| Depois de mudar as regras | `argos update` atualiza o guia opcional do projeto |
+| Depois de atualizar o Argos | `argos update` para os hooks de agentes e o guia existentes no projeto, `argos update --user` para os hooks do usuário |
+| Depois de mudar as regras | `argos skill update` atualiza só o guia opcional do projeto |
 
 `argos help <comando>` mostra as opções.
 

@@ -40,30 +40,5 @@ version = 1
 # skills = ["drizzle"]
 # on = ["write"]
 
-# Optional monitoring: used by argos check and argos watch, not by argos verify.
-[notify]
-desktop = false              # Uses notify-send, on Linux.
-# webhook_env = "ARGOS_WEBHOOK"
-# format = "discord"         # Or slack, or json.
-
-[[disk]]
-name = "root"
-path = "/"
-
-# [[http]]
-# name = "api"
-# url = "http://localhost:3000/health"
-
-# Addresses with passwords stay in environment variables.
-# [[postgres]]
-# name = "main"
-# url_env = "DATABASE_URL"
-
-# [[jobs]]
-# name = "queue"
-# url_env = "DATABASE_URL"
-# table = "job_runs"
-# kind = "kind"
-
 # [judge]
 # model = "gpt-6.3-astra"     # Who judges, in: argos judge

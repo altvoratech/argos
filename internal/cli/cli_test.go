@@ -42,25 +42,38 @@ func output(t *testing.T, args ...string) (string, error) {
 	return string(text), failed
 }
 
-func TestTemplateIsValid(t *testing.T) {
-	project(t, template)
-	if out, err := output(t, "validate"); err != nil || !strings.Contains(out, "disk/root") {
-		t.Fatalf("%q %v", out, err)
-	}
-	// Every commented block must be valid once uncommented.
-	project(t, strings.ReplaceAll(strings.ReplaceAll(template, "# [[", "[["), "\n# ", "\n"))
+func TestInitSeparatesProjectAndMonitoring(t *testing.T) {
+	t.Chdir(t.TempDir())
+	home := isolatedHome(t)
+	guided(t, "", "init")
+	guided(t, "", "init", "--user")
 	t.Setenv("DATABASE_URL", "postgres://x")
 	t.Setenv("ARGOS_WEBHOOK", "http://x")
-	data, _ := os.ReadFile(config.FileName)
-	lines := strings.Split(string(data), "\n")
-	for i, line := range lines { // Prose lines have no assignment and no table.
-		if line != "" && !strings.Contains(line, " = ") && !strings.HasPrefix(line, "[") {
-			lines[i] = "#" + line
+
+	for _, tc := range []struct {
+		file, active, optional, excluded string
+	}{
+		{config.FileName, "secrets", "guard.skills/database", "disk/"},
+		{filepath.Join(home, "config", "argos", config.FileName), "disk/root", "jobs/queue", "secrets"},
+	} {
+		out, err := output(t, "validate", "--config", tc.file)
+		if err != nil || !strings.Contains(out, tc.active) || strings.Contains(out, tc.excluded) {
+			t.Fatalf("%s: %q %v", tc.file, out, err)
 		}
-	}
-	os.WriteFile(config.FileName, []byte(strings.Join(lines, "\n")), 0o600)
-	if out, err := output(t, "validate"); err != nil || !strings.Contains(out, "jobs/queue") {
-		t.Fatalf("%q %v", out, err)
+		// Enable all example options, leaving prose comments alone.
+		lines := strings.Split(string(setupFile(t, tc.file)), "\n")
+		for i, line := range lines {
+			if option, ok := strings.CutPrefix(line, "# "); ok && (strings.HasPrefix(option, "[") || strings.Contains(option, " = ")) {
+				lines[i] = option
+			}
+		}
+		if err := os.WriteFile(tc.file, []byte(strings.Join(lines, "\n")), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, err = output(t, "validate", "--config", tc.file)
+		if err != nil || !strings.Contains(out, tc.optional) || strings.Contains(out, tc.excluded) {
+			t.Fatalf("%s with examples enabled: %q %v", tc.file, out, err)
+		}
 	}
 }
 

@@ -26,12 +26,14 @@ The push hook tests a copy of each commit, in a temporary folder. The files on t
 
 Keep both Git hooks enabled. CI runs only after the push, so rotate any secret that reached the remote. A push to `main` runs CI, not an npm release. [Publishing](#releasing-to-npm) requires a separate version tag and owner approval.
 
+Run `go test ./internal/cli -run TestInitSeparatesProjectAndMonitoring` to validate both initial configurations and their commented examples. In a temporary project, `argos init` followed by `argos validate` should report secret detection, not a disk. With a temporary `XDG_CONFIG_HOME`, `argos init --user` should create a separate configuration that reports the root disk, not Git checks.
+
 ## Documents that change together
 
 | Changed | Must also change |
 |---|---|
 | Code in `internal`, `cmd` or `npm`, except tests | [CHANGELOG.md](CHANGELOG.md) |
-| A command, an option or a default rule for secrets | [docs/usage.md](docs/usage.md) |
+| A command, an option, either `init` template or a default rule for secrets | [docs/usage.md](docs/usage.md) |
 | A script, a hook, CI or `argos.toml` | This file |
 | [README.md](README.md) | [README.pt-BR.md](README.pt-BR.md) |
 
@@ -69,6 +71,8 @@ Run `go test -race ./internal/setup ./internal/config ./internal/cli ./internal/
 
 Run `go test -race ./internal/cli ./internal/guard ./internal/setup ./internal/policy` for consent, duplicate connections, edited integrations, rollback and preservation of personal Claude settings. The npm smoke test uses a temporary home, moves the executable and switches back, then removes user integrations without touching a project hook. Never point integration tests at a real home.
 
+With a temporary home and checkout, compare `argos doctor --user` before and after moving the executable. `argos setup --user` should skip connected agents. Decline `argos update --user --backup`, then confirm it once. Check that a second run needs no input. Restore with `argos update --user --rollback`. Repeat without `--user` for the project guide and hooks. An unwritable backup destination must prevent the update; a later edit or deletion must prevent rollback of the whole group.
+
 With Pi on `PATH`, run `node npm/pi.mjs "$HOME/.local/bin/argos"` and repeat with `--tui`. This uses a temporary home and a local HTTP provider fixture. In the terminal, approve only the first service file, decline the second and exit with Ctrl+D. The test checks that a partial read cannot satisfy the project rule and that headless execution cannot grant approval.
 
 To check which hook actually ran, use a disposable account and a temporary Git checkout. Create an empty `.env` with no credentials. Restart the connected agent and request a read of that file. Expect `Argos [global] (secret)` with a user hook or `Argos [project] (secret)` with a project hook. `doctor --user` reports installed files, not a runtime decision. Never use real credentials as test data.
@@ -83,7 +87,7 @@ The npm smoke test declines, accepts and repeats both sections, then checks a cl
 
 Run `go test -race ./internal/guard ./internal/policy ./internal/cli` and the Node 24 npm smoke test below. The latter loads both scopes, changes input under a reused ID and checks origin labels, one-time approval, cancellation, session isolation and context resets. It also checks a global Claude hook against a project creation rule after removing the project hook. Repeat the Pi exercise with `--both --tui`: a read with one permitted use must cover one write and each service creation must prompt once.
 
-In a disposable Git project with the previous OMP extension, run `argos setup agents` with the same installation. Decline the update, then repeat and confirm. An edited extension must stop setup. Restart OMP. Use the [creation rule](docs/usage.md#guard) and request two new files in `src/services/` and one in a subfolder. A session approval covers only the first directory. Compare two distinct script prompts: the numbers and detected effects should identify them without displaying code. Do not count OMP's own prompts as Argos decisions.
+In a disposable Git project with the previous OMP extension, run `argos update` with the same installation. Decline the update, then repeat and confirm. An edited extension must stop the update. Restart OMP. Use the [creation rule](docs/usage.md#guard) and request two new files in `src/services/` and one in a subfolder. A session approval covers only the first directory. Compare two distinct script prompts: the numbers and detected effects should identify them without displaying code. Do not count OMP's own prompts as Argos decisions.
 
 ### Project skills
 

@@ -14,7 +14,7 @@ func secretPath(path string) bool {
 	path = filepath.ToSlash(path)
 	name := strings.ToLower(path[strings.LastIndex(path, "/")+1:])
 	switch {
-	case name == ".env", name == ".envrc":
+	case name == ".env", name == ".envrc", strings.HasSuffix(name, ".argos-backup"):
 		return true
 	case strings.HasPrefix(name, ".env."):
 		return !envTemplate.MatchString(name)
