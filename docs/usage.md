@@ -17,15 +17,15 @@ Install the CLI with `npm install --global @altvoratech/argos` or use a native b
 | See agent hooks installed for your account | `argos user` |
 | Refresh those global hooks, not project files | `argos user update` |
 
-Both starting commands are read-only. Use `argos help project` or `argos help user` for the other actions. `argos project` also scopes `validate`, `impact`, `init`, `setup`, `connect`, `uninstall`, `docs`, `skill`, `allow`, `readonly`, `context`, `requests` and `judge` to the current checkout. Don't combine a scope with `--project`, `--user` or `--config` (except `argos project judge --project`, which selects all sessions in this checkout). The original commands still work. The location of the binary does not choose the scope. Machine monitoring (`argos init --user`, `check`, `watch`, `episodes`) is separate from account agent hooks (`argos user`).
+Both starting commands are read-only. `argos project` reports hooks, CI, Souei and suggestions even before a configuration exists. For project permissions use `argos project allow` and `argos project readonly`. Don't combine a scope with `--project`, `--user` or `--config`. See `argos help project` and `argos help user`. The location of the binary does not choose the scope. Machine monitoring and the existing session tools (`argos context`, `argos requests`, `argos judge`) are separate from project checks and account hooks.
 
 ### Generating suggested rules
 
-Run `argos project rules` (or `argos rules`) to inspect missing rules without changing files:
+`argos project setup` offers checks during guided setup. `argos project update` lists missing rules alongside existing rules and skills. To focus on suggestions alone:
 
 ```sh
 argos project rules           # read-only summary with reasons
-argos project rules --toml    # ready-to-review TOML snippets only
+argos project rules --toml    # standalone proposal, not your existing settings
 argos project rules --json    # JSON for scripts and agents
 argos project rules --apply   # select interactively, preview, confirm and back up
 ```
@@ -39,13 +39,17 @@ Suggestions come from tracked files in Git (local files outside Git), `argos.tom
 - `verify.command` for `go.mod` (`go vet ./...`, `go test ./...` on push, recognizing full-suite `go test` variants and ignoring filtered runs) and standard `package.json` scripts (`lint`, `typecheck`, `test` on push, skipping npm's placeholder test script) using the detected lockfile's package manager (recognizing `<script>` and `run <script>` equivalents for `pnpm`/`yarn`/`bun`, and `test` for `npm`). Script bodies are never printed.
 - `guard.skills.require` for installed `argos` and `argos-reconcile` skills when unreferenced (a Markdown-only documentation rule does not suppress the source-write `argos` suggestion). Other installed skills are listed as unconfigured so you choose their file patterns yourself.
 
-`--apply` requires a real terminal (refuses to run inside an agent), asks before enabling `guard.skills`, confirms with `apply` and stores a private backup so you can undo with `argos project restore ID`. Sensitive names, untracked files in Git, explicit `links = false` / `structure = false` opt-outs and explicitly empty `same_keys = []` / `command = []` / `require = []` lists are respected.
+Separate the numbers with spaces or commas (for example, `1 3` or `1,3`). **`all` selects only new static Git checks.** It never selects existing items, skill requirements, Souei or commands. Select optional items by number; the setup wizard asks about skills and Souei separately. Commands run later on **working files**, can have side effects and may run on every commit, push and range. Review their scripts first. Enabling skill checks activates **all** saved requirements, including the existing ones shown in the preview.
+
+With `--apply`, Enter at selection cancels. Review the plan in your own terminal and type `apply` to confirm. Enter or `q` at that confirmation cancels without writing. Agents can inspect suggestions but cannot apply them. The same plan refreshes an existing guide and rescans previously scanned or required context locally. A private, unencrypted backup includes the previous settings and affected guides; undo with `argos project restore ID`. Edited generated files stop the change. No Git staging, agent connections or package installation are implied.
+
+The TOML export combines **all** proposals, including optional commands. Review it rather than replacing your configuration. Suggestions respect explicit `links = false` / `structure = false` and empty `same_keys = []` / `command = []` / `require = []` lists. Untracked source files and manifests in Git are skipped. Installed project skills are discovered separately.
 
 ### Reviewing a project after a migration
 
 Run `argos project update` in your terminal. It checks the current project again each time. No need to run `impact`, `setup agents`, `docs scan` or `skill update` first or afterwards.
 
-1. Select item numbers separated by spaces. **Enter** selects no policy or skill changes; **q** cancels. A pattern with no current match may protect future files. Argos never retires it on that evidence alone.
+1. Select item numbers separated by spaces. Combine edits and new suggestions in the same review. **Enter** selects no policy or skill changes; **q** cancels. A pattern with no current match may protect future files. Argos never retires it on that evidence alone.
 2. For a named rule, keep it, edit the displayed list (comma-separated) or remove the rule. For example, replace an old migration directory with the new one under `verify.frozen`. Targets and stylesheet variables offer removal only. `verify.root` suggestions use tracked paths and absent literal entries; `verify.required` replaces the list. Use `argos project setup docs` for new documentation rules. Edit other fields such as regexes in `argos.toml`.
 3. Select **Archive** only for skills you no longer want. This removes the selected skill's files **including assets** from the checkout and removes its name from skill requirements. Removing a missing requirement does not touch files. Review any resulting rule removal or deactivation of skill checks. Optional does not mean unused. The two Argos guides, mirrors, links and external installer lockfiles are not cleaned up. Empty directories may remain.
 4. Review the combined plan. Type `apply` to save. The same review refreshes an existing guide and rescans existing or required context locally. Add `--souei` to explicitly generate context with the installed analyzer after confirmation. Hand-edited generated files are not overwritten.
@@ -64,13 +68,15 @@ Choose **one scope per agent**. No integration is selected by default. Detection
 
 Run these commands in your own terminal. `--user` is never inferred from a global binary. The user wizard works outside Git, without `argos.toml`. It does not create a project file, install packages or modify Git hooks. `argos init --user` is a different command: it creates a monitoring configuration, not agent connections.
 
-Enter skips each agent and declines final confirmation. Check the scope and paths before answering `y`. Type `q` to cancel. To select a single agent directly, use `argos connect pi --user` or `argos uninstall --user pi` (also `claude` and `omp`). Restart selected agents after saving. After upgrading Argos, use [update](#argos-update) instead of repeating setup.
+Enter skips each agent and declines final confirmation. Check the scope and paths before answering `y`. Type `q` to cancel. To select a single agent directly, use `argos connect antigravity --user` or `argos uninstall --user antigravity` (also `opencode`, `claude`, `omp` and `pi`). Restart selected agents after saving. After upgrading Argos, use [update](#argos-update) instead of repeating setup.
 
 | Agent | User file | Project file |
 |---|---|---|
 | Claude Code | `~/.claude/settings.json` | `.claude/settings.json` |
 | Oh My Pi | `~/.omp/agent/extensions/argos.ts` | `.omp/extensions/argos.ts` |
 | Pi | `~/.pi/agent/extensions/argos.ts` | `.pi/extensions/argos.ts` |
+| Antigravity CLI | `~/.gemini/config/hooks.json` | `.agents/hooks.json` |
+| OpenCode v2 | `$XDG_CONFIG_HOME/opencode/plugins/argos.js` (normally `~/.config/opencode/plugins/argos.js`) | `.opencode/plugins/argos.js` |
 
 These are the default agent directories. User setup requires a permanent native or global npm installation. It records launcher and file ownership information in the user configuration directory under `argos/integrations.json`, not a copy of personal settings. That directory must be inside your home. The wizard preserves unrelated Claude settings and hooks; JSON formatting may change. An edited extension or conflicting hook stops the plan for manual review.
 
@@ -87,6 +93,15 @@ Project setup skips agents already connected at user scope. User setup checks fo
 Updated OMP and Pi extensions share one decision when both receive the same live tool event. The label shows which extension handled it first. Separate processes (including Claude Code hooks) and older extensions cannot share this in-memory decision. Consolidate their hooks as above. A file on disk alone never disables a running check.
 
 Built-in agent rules apply even without a configuration. Each repository can add its own `[guard]` rules in `argos.toml`. `verify` still requires `[verify]`. Pi asks once per action in its interactive terminal; when no person can answer (including print and RPC), approval-required actions are refused.
+
+### Antigravity CLI and OpenCode v2
+
+For a single checkout run `argos connect antigravity` or `argos connect opencode` in your own terminal. Review and confirm. Neither installs the host. Start a new local session in the checkout. `doctor` can check files, not whether the host actually loaded the integration. Test a read of an empty `.env` in a disposable checkout. Repeat in a delegated task: a parent refusal alone says nothing about a child's tools.
+
+- **Antigravity CLI (`agy` 1.6.4):** check `/hooks` for the `argos` group. Other groups are preserved. Antigravity products sharing these paths can also load the hooks. The [native hook interface](https://antigravity.google/docs/hooks.md) uses `force_ask` to ignore cached approvals. Argos never sends `auto_approve`. The Linux launcher uses `/usr/bin/timeout` and returns a denial if Argos fails. **The host itself fails open** if it skips the hook, cannot run the shell or times out first. The root conversation can request read-only mode; child prompts cannot release it. There is no native compaction or session-end notification. Set skill age or use limits if a long session needs renewed reads. A project npm hook embeds the absolute launcher path: disconnect before moving the checkout.
+- **OpenCode v2 (2.4.6):** the [plugin](https://github.com/anomalyco/opencode/blob/v2.4.6/packages/plugin/src/promise/tool.ts) checks local tool calls, not v1, remote machines or a session with a machine working directory. Look for **Permission required** in the main session. Only **Allow once** for this request permits the action. A saved permission, refusal, interruption, timeout or missing reply cannot approve it. Use trusted clients and plugins: software with access to the OpenCode server can answer permission requests. The plugin handles compaction, not user prompt text. Use `argos project readonly on` rather than relying on a chat instruction.
+
+Argos checks file operations and shell commands. It requests a separate decision for opaque operations such as unknown tools; it cannot inspect everything a delegated process or a remote tool does. A successful whole-file read of the required `SKILL.md` must return matching text for **that agent in that session**. An internal skill listing, a summary or a parent's read does not count. One-time decisions never create a shared permission. Explicit project permissions set by the user are still project-wide. Decisions show an actor identifier for comparison with the [optional log](#guardlog).
 
 ## Installing in a project
 
@@ -122,23 +137,23 @@ Run `argos setup` in your own terminal to configure the project without editing 
 argos setup skills     # guide, required reads and file patterns
 argos setup docs       # suggested Git rules and optional documentation skills
 argos setup souei      # structure checks
-argos setup agents     # project hooks for Claude Code, Oh My Pi or Pi
+argos setup agents     # choose project connections, including Antigravity CLI and OpenCode v2
 argos setup hooks      # Git commit-msg and pre-push
 argos setup ci         # GitHub Actions for a locked npm project
 ```
 
-The wizard shows the project directory and detects languages from local manifests. Enter keeps the choice in brackets. Answer `y` or `n`, or choose an option by number or name. Review the proposed files and settings, then answer `y` to apply. Enter at the confirmation, `q` at any prompt or closing input leaves files unchanged. Setup does not install dependencies or stage files. A project can still require your approval to commit new top-level directories.
+The wizard shows the project directory and detects languages from local manifests. Enter keeps the choice in brackets. At the initial [suggestions](#generating-suggested-rules) prompt, Enter skips new checks. Answer `y` or `n` for yes/no questions. If you selected suggested checks in the full wizard, type `apply` at the final preview. Its private backup covers rules and guides **only**, not agent connections, Git hooks or CI. Other setup previews use `y` to confirm. Enter at confirmation, `q` at any prompt or closing input leaves files unchanged. Setup does not install dependencies or stage files.
 
 - **Skills:** choose whether to check reads, then `ask` or `deny` when a read is missing. These two settings apply to **all** skill rules. Choose source files, all files (`**`) or comma-separated [file patterns](#verify) such as `src/**, tests/*.go` for the `argos` write rule. The source option shows its patterns before you choose; without a known manifest it suggests `src/**`. Setup offers to keep existing patterns and leaves other rules intact. A new rule needs a guide: if absent, its creation is included in the preview. You can also generate or refresh the guide without enabling checks.
 - **Context:** choose **3 (context)** at the first skill prompt in `argos setup` or `argos setup skills`. This generates both guides and four references. Choose whether to run the installed Souei for this scan, configure the source rule and require both `argos` and `argos-reconcile` before writing Markdown or MDX. Existing documentation rules are preserved. Enabling checks applies to all configured skill rules; you can also keep them inactive. With checks enabled, choose `ask` or `deny` and whether matching Argos rules require current context (`check_context`). Review the settings and files before confirming. The analyzer runs only after confirmation. `argos setup docs` offers the same documentation options after the Git suggestions, without changing source patterns.
-- **Souei:** toggle `verify.structure`. Other `reach` and `variables` rules keep their own Souei requirement. Install the scanner separately if needed. If your guide is out of date afterwards, use `argos update`.
+- **Souei:** toggle `verify.structure`. Other `reach` and `variables` rules keep their own Souei requirement. Install the scanner separately if needed. Changing rules refreshes existing generated guides and scanned context in the same preview.
 - **Agents:** use the Git project root. Select new agents individually. Setup skips existing connections. Choosing no skips installation; it does not disconnect existing agents. See [agent integrations](#agent-integrations) for updates, user scope and removal.
 
 [Git hooks](#git-hooks) and [CI](#ci) are separate choices in Git projects. They require `[verify]`. If one choice conflicts with an existing file or a missing dependency, nothing in that preview is applied. Setup warns about generated paths outside `verify.root` but never adds exceptions. To keep the guide and OMP extension local, you can ignore exactly `/.agents/skills/argos/SKILL.md` and `/.omp/extensions/argos.ts` in the root `.gitignore`. This does not untrack files or ignore other files in those directories.
 
 A new project can start with `argos init --setup`. Plain `argos init` offers the wizard when both input and output are terminals. Declining that offer creates only `argos.toml`. Without a terminal or with explicit project options, initialization does not ask questions. Existing projects use `argos setup` instead. Setup never edits the user configuration and preserves unrelated TOML settings and comments. It stops rather than replacing an edited guide or writing through a symlink.
 
-The project file starts with staged secret detection and examples of Git and agent rules. It does not configure machine monitoring. For monitoring, run `argos init --user` separately. Its file starts with the root disk and includes examples for notifications, HTTP, Postgres and job queues. From inside a configured project, use `argos check --config "${XDG_CONFIG_HOME:-$HOME/.config}/argos/argos.toml"` to check the machine instead. Existing configurations can still combine both sets of options.
+The project starts with `version = 1` and `[verify]` for staged secret detection. Only selected settings are added. See `argos help config` for commented examples. For monitoring, run `argos init --user` separately. Its file starts with the root disk and includes examples for notifications, HTTP, Postgres and job queues. From inside a configured project, use `argos check --config "${XDG_CONFIG_HOME:-$HOME/.config}/argos/argos.toml"` to check the machine instead. Existing configurations can still combine both sets of options.
 
 For automation:
 
@@ -250,7 +265,7 @@ When both scanned skills and their references are installed, choose **skip** (de
 
 `update` shows what is current, missing, outdated or needs manual review. Review all paths and confirm once. Enter declines. If nothing needs updating and you skip scanning, there is no confirmation prompt. Missing connections stay missing even when an installation record remains. Edited extensions, incomplete Claude hooks, edited guides or unsafe destinations stop the update. Unrelated Claude settings are preserved. Restart affected agents. Neither scope changes the binary, packages, project rules, Git hooks, CI or the Git index.
 
-**Optional recovery:** `--backup` saves one previous version per project path and one for the user, under `$XDG_CONFIG_HOME/argos/backups/` (normally `~/.config/argos/backups/`). A confirmed update with changes replaces that scope's previous backup before writing the new files. If saving fails, no target changes. Backups are private files, not encrypted: they can contain the entire Claude settings file, including personal credentials. Never share or commit them.
+**Optional recovery:** `--backup` saves one previous version per project path and one for the user, under `$XDG_CONFIG_HOME/argos/backups/` (normally `~/.config/argos/backups/`). A confirmed update with changes replaces that scope's previous backup before writing the new files. If saving fails, no target changes. Backups are private files, not encrypted: they can contain entire Claude settings or Antigravity hook files, including personal credentials. Never share or commit them.
 
 Use `argos update --rollback` with the same scope to preview and confirm restoration. It refuses to overwrite later edits or recreate removed files. It cannot restore a replaced CLI binary, so keep the previous executable separately if needed. Without `--backup`, no new recovery copy is saved. `argos skill update` remains the noninteractive guide-only command.
 
@@ -394,7 +409,7 @@ Argos uses `PATH` only when the project has no Souei installation. A broken loca
 | Rule | Refuses |
 |---|---|
 | `structure/cycles` | Files that depend on themselves through others |
-| `structure/orphans` | Files that nobody imports. Next.js, Storybook and test runner entry points and direct `.ts` or `.js` extensions in `.omp/extensions/` or `.pi/extensions/` do not count. List others in `entry_points` |
+| `structure/orphans` | Files that nobody imports. Next.js, Storybook and test runner entry points and direct `.ts` or `.js` extensions in `.omp/extensions/`, `.pi/extensions/` or `.opencode/plugins/` do not count. List others in `entry_points` |
 | `structure/unresolved` | Imports of local files that do not exist |
 
 **`[[verify.reach]]`** refuses that some files depend on others, even through files in between. The message has the whole path.
@@ -459,7 +474,7 @@ root = ["*.md", "package.json", "*.config.ts", ".*", "src/", "docs/", ".*/"]
 
 **`links = true`** refuses links to files that are not in the repository, in Markdown. It also notices when a removed file breaks a document that the change did not touch. Addresses of the web, parts of a page (`#part`) and links from the root (`/docs`), which are routes of a site, are not checked. `links_except` leaves documents out, such as generated ones.
 
-**`[[verify.same_keys]]`** refuses a translation with a key that another lacks. It compares JSON objects at any depth.
+**`[[verify.same_keys]]`** refuses a translation with a key that another lacks. It compares JSON objects at any depth. In this rule only, `./en.json` matches the repository root, while `en.json` still matches that filename in any directory.
 
 ```toml
 [[verify.same_keys]]
@@ -484,16 +499,18 @@ files = ["src/services/**"]
 message = "Reuse a service that exists."
 ```
 
-### `[guard.log]` (Oh My Pi only)
+### `[guard.log]`
 
-To follow a session live, update the OMP extension with `argos update` (project) or `argos update --user` (user), then restart OMP. In the **Git root** of the project where you open OMP, add this to `argos.toml`:
+Available for Oh My Pi, Antigravity CLI and OpenCode v2. Refresh the connection with `argos project update --hooks` or `argos user update`, then restart the agent. In the **Git root** of the project where you open the session, add this to `argos.toml`:
 
 ```toml
 [guard.log]
 enabled = true
 ```
 
-Logging is off by default. Set `enabled = false` or remove the section to stop recording. The next event uses the saved configuration without restarting OMP. Old lines stay on disk. Enabling it mid-session records only new actions. Resuming the same session appends to the same file.
+Logging is off by default. Set `enabled = false` or remove the section to stop recording. The next event uses the saved configuration without restarting the agent. Old lines stay on disk. Enabling it mid-session records only new actions. Resuming the same session appends to the same file.
+
+Look under `.argos/logs/antigravity/` or `.argos/logs/opencode/` for hashed session filenames. Compare `scope`, `actor` and `call` to distinguish workers and correlate events. Antigravity reports policy decisions and read results, not the user's approval choice. OpenCode reports permission decisions and tool results. For OMP:
 
 ```sh
 ls -t .argos/logs/omp/
@@ -502,9 +519,9 @@ tail -f ".argos/logs/omp/<session-id>.jsonl"
 
 Replace `<session-id>` with the OMP session ID. Each line has a UTC `time` and `event`. `session_start`, `prompt`, `compaction` and `session_end` mark events delivered by OMP. A `prompt` does not include your words. Match `tool_call`, `policy`, `approval` and `tool_result` by `call`, even for parallel tools.
 
-- `policy` records `allow`, `ask` or `deny` and the applicable rule names. `allow` is not evidence that OMP ran the tool.
+- `policy` records `allow`, `ask` or `deny` and the applicable rule names. `allow` is not evidence that the agent ran the tool.
 - `approval` distinguishes `approved_once`, `approved_session`, `reused`, `refused`, `cancelled` and `no_ui`. These are Argos dialogs only. History never grants permission.
-- `tool_result` records `ok` or `error` when OMP reports a result. A blocked call, interrupted session or change to the setting can leave a call without a result.
+- `tool_result` records `ok` or `error` when the agent reports a result. A blocked call, interrupted session or change to the setting can leave a call without a result.
 
 Argos creates an ignored directory and private files (mode `0600`). It records tool names, not arguments, paths, commands, messages or output. Connected agents cannot directly edit or remove the logs. They are not a tamper-proof audit trail. A write failure warns without changing the policy decision. No watcher or database is needed.
 
@@ -541,7 +558,9 @@ Each `[[guard.skills.require]]` needs a unique `name`, project file patterns and
 
 The agent should read the indicated `SKILL.md` in full with the read tool. A request, a shell command, partial content or a success flag alone is not evidence. If a native skill invocation does not return the matching document, use a direct file read. Reading ahead works. A changed document, an expired limit or a new session requires a new read. A subagent with its own ID does not inherit the parent's evidence. Repeated refusals never grant access, and reading a skill never overrides another rule. Counts apply at preflight, even if a later confirmation or tool execution fails.
 
-A one-time approval is not evidence of a read. The next matching action asks again unless the agent reads the guide. Other restrictions, such as a read-only request, still apply. If no one can approve, the agent cannot proceed without the read.
+The approval prompt identifies the rule, the requested file operation and the skill. For a batch, it shows the first matching target and flags additional operations. **The agent, not you, must read the guide.** Approving once permits only that action. It does not record a read or override other restrictions. The next matching action still requires a read or a new decision.
+
+Claude Code receives the instructions as model context. OMP, Pi and OpenCode return them to the agent when approval is not granted. Antigravity has one reason field: the approval request describes the missing prerequisite; a hard denial gives the agent instructions. Custom skill notes accompany blocked calls in the extensions, not the approval prompt or Claude's system reminders.
 
 Upgrade existing integrations with [update](#argos-update), then restart the agent. Keep `PostToolUse`, compaction and session-end events as well as the original hooks. Without a successful post-read event, `on_missing` continues to apply. Without compaction events, Argos cannot detect a compacted context. Confirm the setup in a temporary checkout before enabling broad rules.
 
@@ -696,7 +715,7 @@ argos requests --alerts   # what may have been lost between sessions
 argos requests token      # everything you asked about tokens
 ```
 
-**`context`** reads Oh My Pi, Pi and Ciel. It answers what filled the window, what it cost to keep, which files the agent had to read again after each compaction and which `[[area]]` is no longer in the window. A content is out of the window when a compaction left it out; the summary may still mention it. The sizes of single contents are estimates: the growth that the model reported, divided by length. Subagents have their own files and are not included.
+**`context`** reads Oh My Pi and Pi sessions. It answers what filled the window, what it cost to keep, which files the agent had to read again after each compaction and which `[[area]]` is no longer in the window. A content is out of the window when a compaction left it out; the summary may still mention it. The sizes of single contents are estimates: the growth that the model reported, divided by length. Subagents have their own files and are not included.
 
 **`requests`** also reads Claude Code. It joins all sessions of the project, so that an agreement made with one agent can be found when another one takes over. `--alerts` shows two signs, both to be reviewed by a person: a request such as "do not change anything" followed by changes, and a session that ended with an unanswered question.
 
@@ -706,7 +725,7 @@ For a Go project or any checkout without `node_modules`, run `argos connect omp`
 
 For a project **dev dependency**, run `./node_modules/.bin/argos connect claude`, `./node_modules/.bin/argos connect omp` or `./node_modules/.bin/argos connect pi`. The [generated hook](#agent-integrations) uses the project's scoped npm launcher, not an `argos` on `PATH`. Install dependencies in every checkout before starting a session. Start Claude Code at the Git root and use a version supporting command hooks with `args` and `onFailure: "block"`. Restart the agent after connecting.
 
-A native or global installation records its absolute executable path. Without `--user`, `connect` only creates a new file; it prints what to merge if the file exists. `argos connect pi` creates the Pi extension. With `--user`, the command opens the [confirmed user plan](#agent-integrations) for that agent.
+A native or global installation records its absolute executable path. Without `--user`, direct connections to Claude Code, OMP and Pi only create a new file; the command prints what to merge if the file exists. [Antigravity CLI and OpenCode v2](#antigravity-cli-and-opencode-v2) require a confirmed preview even for one checkout. With `--user`, the command opens the [confirmed user plan](#agent-integrations) for that agent.
 
 Connected agents send tool calls to Argos before execution. Routine actions proceed without a prompt. The following table includes built-in checks and optional project rules, marked by their configuration keys:
 
@@ -722,7 +741,8 @@ Connected agents send tool calls to Argos before execution. Routine actions proc
 | `git reset --hard`, `checkout -- file`, `stash`, `clean`, `commit --amend`, `push` | Asks |
 | `DROP`, `TRUNCATE`, `DELETE FROM`, resetting a database, removing volumes | Asks |
 | Publishing: `npm publish`, `gh pr merge`, `docker push` | Asks |
-| Changing `argos.toml`, Git hooks, GitHub Actions workflows or the hooks of the agent | Asks |
+| Changing `argos.toml`, Git hooks, GitHub Actions workflows or agent settings | Asks unless a stricter rule applies |
+| Changing `.agents/hooks.json`, `.opencode/plugins/argos.js` or removing their parent directories | Refuses |
 | Programs that delete files or write to a path that cannot be seen | Asks |
 | New files under `[[guard.create]]` | Asks |
 | Running `argos guard` from inside the agent | Refuses |
@@ -744,7 +764,7 @@ Each Argos prompt shows a number, the agent, the tool and the reasons for asking
 
 - **No** (default) or cancelling blocks the action. **Yes, only this time** applies to this call alone.
 - **Yes, for this session** is offered only for a direct `write` by the main agent at the Git root when a single `guard.create` rule is the only reason to ask. It covers new files matching that rule directly in the displayed directory, not subdirectories, other agents, scripts or missing skill reads. Every new action is still checked. A changed rule does not inherit the approval.
-- The permission lives only in memory, even when [session logging](#guardlog-oh-my-pi-only) is enabled. Compaction, clearing or switching the session, shutdown and restart discard it. For a project-wide time limit instead, run `argos allow create/services --for 1h` yourself in a separate terminal. Claude Code uses its own approval UI.
+- The permission lives only in memory, even when [session logging](#guardlog) is enabled. Compaction, clearing or switching the session, shutdown and restart discard it. For a project-wide time limit instead, run `argos allow create/services --for 1h` yourself in a separate terminal. Claude Code uses its own approval UI.
 
 **What it does not cover.** Argos reads commands before they run and does not isolate them. A program already in Git, a script of `package.json` or a build may do anything. A program that hides its paths may go unnoticed, and somebody determined to pretend to be you can. For a real barrier, use a sandbox of the system. Programs outside of a connected agent are not seen.
 

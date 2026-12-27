@@ -33,13 +33,7 @@ func scoped(scope string, args []string) error {
 	for _, a := range rest {
 		key, _, _ := strings.Cut(a, "=")
 		switch key {
-		case "-user", "--user", "-config", "--config":
-			return fmt.Errorf("the %s command already fixes the scope; omit %s", scope, key)
-		case "-project", "--project":
-			// judge uses --project to select all sessions in this checkout, not a scope flag.
-			if scope == "project" && action == "judge" {
-				continue
-			}
+		case "-user", "--user", "-config", "--config", "-project", "--project":
 			return fmt.Errorf("the %s command already fixes the scope; omit %s", scope, key)
 		}
 	}
@@ -57,16 +51,21 @@ func scoped(scope string, args []string) error {
 			}
 			return Run(append([]string{"update"}, rest[1:]...))
 		}
-		return reviewProject(action, rest)
-	case "doctor":
-		flags := flag.NewFlagSet("doctor", flag.ContinueOnError)
+		return endPrompt(reviewProject(action, rest))
+	case "doctor", "rules":
+		flags := flag.NewFlagSet(action, flag.ContinueOnError)
 		flags.SetOutput(io.Discard)
 		flags.Usage = func() {}
-		err := doctor(flags, rest, true)
-		if errors.Is(err, flag.ErrHelp) {
-			return showHelp([]string{"project", "doctor"})
+		var err error
+		if action == "rules" {
+			err = runRules(flags, rest)
+		} else {
+			err = doctor(flags, rest, true)
 		}
-		return err
+		if errors.Is(err, flag.ErrHelp) {
+			return showHelp([]string{"project", action})
+		}
+		return endPrompt(err)
 	case "validate", "verify", "impact":
 		root, err := skillRoot(false)
 		if err != nil {
@@ -75,7 +74,7 @@ func scoped(scope string, args []string) error {
 		return Run(append([]string{action, "--config", filepath.Join(root, config.FileName)}, rest...))
 	case "uninstall":
 		return Run(append([]string{action, "--project"}, rest...))
-	case "init", "setup", "connect", "docs", "skill", "rules", "allow", "readonly", "context", "requests", "judge":
+	case "init", "setup", "connect", "docs", "skill", "allow", "readonly":
 		return Run(args)
 	default:
 		return errors.New("unknown project command. See: argos help project")

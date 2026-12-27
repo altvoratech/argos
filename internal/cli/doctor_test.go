@@ -40,9 +40,11 @@ url_env = "SERVICE"
 	t.Setenv("SERVICE", "https://unreachable.invalid/private-endpoint")
 	t.Setenv("HOOK", "https://unreachable.invalid/private-hook")
 	doctorFile(t, filepath.Join(bin, "git"), "#!/bin/sh\n[ \"$*\" = --version ] || exit 1\necho 'git version 2.35.0 (Apple Git)'\n", 0o700)
-	for _, file := range []string{"node_modules/.bin/souei", filepath.Join(bin, "notify-send"), filepath.Join(bin, "claude"), filepath.Join(bin, "omp")} {
-		doctorFile(t, file, "#!/bin/sh\necho ran > ran\n", 0o700)
+	doctorFile(t, "node_modules/.bin/souei", "#!/bin/sh\necho ran > ran\n", 0o700)
+	for _, program := range []string{"notify-send", "claude", "omp", "agy", "opencode"} {
+		doctorFile(t, filepath.Join(bin, program), "#!/bin/sh\necho ran > ran\n", 0o700)
 	}
+	doctorFile(t, ".agents/hooks.json", `{"personal":{"command":"private-command"}}`, 0o600)
 	doctorFile(t, ".claude/settings.json", `{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"${CLAUDE_PROJECT_DIR}/node_modules/@altvoratech/argos/bin/argos.js","args":["guard"]}]}]}}`, 0o600)
 	doctorFile(t, filepath.Join(home, ".omp/agent/extensions/argos.ts"), "// Created by: argos connect omp\npi.on(\"tool_call\", guard);", 0o600)
 	if err := os.Mkdir("sub", 0o700); err != nil {
@@ -53,7 +55,11 @@ url_env = "SERVICE"
 	if err != nil || strings.Contains(out, "private-") {
 		t.Fatalf("%q %v", out, err)
 	}
-	for _, want := range []string{"node_modules/.bin/souei", "writable ancestor", "claude: on PATH; Argos hook: project", "omp: on PATH; Argos hook: user"} {
+	for _, want := range []string{
+		"node_modules/.bin/souei", "writable ancestor", "claude: on PATH; Argos hook: project", "omp: on PATH; Argos hook: user",
+		"antigravity: on PATH; no Argos hook detected", "opencode: on PATH; no Argos hook detected",
+		"fail open", "OpenCode v2 only",
+	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in %q", want, out)
 		}

@@ -1,5 +1,4 @@
-// Package session measures how a coding agent used its context window, from the JSONL file
-// that Oh My Pi, Pi and Ciel keep of each session.
+// Package session measures context usage from Oh My Pi and Pi session logs.
 package session
 
 import (
@@ -90,7 +89,7 @@ func parts(raw json.RawMessage) []part {
 	return nil
 }
 
-var errNotSession = errors.New("this is not a session of Oh My Pi, Pi or Ciel")
+var errNotSession = errors.New("this is not an Oh My Pi or Pi session")
 
 // lines reads a session, which has one record per line.
 type lines struct {

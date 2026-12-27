@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,28 +24,49 @@ func guardStore() (guard.Store, error) {
 	return guard.Store{Dir: filepath.Join(base, ".guard")}, err
 }
 
-// runGuard always answers. A failure asks the user instead of letting the action pass.
+// Native adapters require an explicit decision even on parse or storage errors.
 func runGuard(flags *flag.FlagSet, args []string) error {
 	scope := flags.String("scope", "", "")
+	adapter := flags.String("adapter", "", "")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if flags.NArg() != 0 || *scope != "" && *scope != "global" && *scope != "project" {
-		return errors.New("use: argos guard [--scope=global|project]")
+	if flags.NArg() != 0 || *scope != "" && *scope != "global" && *scope != "project" ||
+		*adapter != "" && *adapter != "antigravity" && *adapter != "opencode" {
+		return errors.New("use: argos guard [--scope=global|project] [--adapter=antigravity|opencode]")
 	}
 	if info, err := os.Stdin.Stat(); err != nil || info.Mode()&os.ModeCharDevice != 0 {
 		return errors.New("guard reads the event of an agent. To connect one: argos connect claude  or  argos connect omp")
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	store, err := guardStore()
+	if *adapter == "antigravity" {
+		if err != nil {
+			return writeJSON(os.Stdout, map[string]string{"decision": "deny", "reason": "Argos cannot locate its state directory."}, "")
+		}
+		return writeJSON(os.Stdout, guard.Antigravity(ctx, store, *scope, os.Stdin), "")
+	}
 	event := guard.Event{Scope: *scope}
-	err := json.NewDecoder(os.Stdin).Decode(&event)
 	var answer guard.Answer
 	if err == nil {
-		var store guard.Store
-		if store, err = guardStore(); err == nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			defer cancel()
+		decoder := json.NewDecoder(os.Stdin)
+		err = decoder.Decode(&event)
+		if *adapter == "opencode" {
+			event.Adapter, event.Audit = *adapter, true
+			if err == nil && decoder.Decode(new(json.RawMessage)) != io.EOF {
+				err = errors.New("expected one OpenCode event")
+			}
+		}
+		if err == nil {
 			answer, err = guard.Handle(ctx, store, event)
 		}
+	}
+	if *adapter == "opencode" {
+		if err != nil {
+			answer.Specific = &guard.Specific{Event: "PreToolUse", Decision: "deny", Reason: event.Label() + " could not verify this OpenCode action."}
+		}
+		return writeJSON(os.Stdout, answer, "")
 	}
 	if err != nil {
 		if event.Name != "" && event.Name != "PreToolUse" {
@@ -183,10 +205,10 @@ func runConnect(flags *flag.FlagSet, args []string) error {
 		return err
 	}
 	if len(names) != 1 || guard.ConnectionFile(names[0], *user) == "" {
-		return errors.New("choose the agent: argos connect claude|omp|pi [--user]")
+		return errors.New("choose the agent: argos connect " + agentNames + " [--user]")
 	}
-	if *user {
-		return manageAgents(true, false, names)
+	if *user || names[0] == "antigravity" || names[0] == "opencode" {
+		return manageAgents(*user, false, names)
 	}
 	dir, err := projectRoot()
 	if err != nil {

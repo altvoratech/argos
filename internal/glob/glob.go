@@ -3,6 +3,7 @@ package glob
 
 import (
 	"fmt"
+	"io/fs"
 	"regexp"
 	"strings"
 )
@@ -27,12 +28,27 @@ func foreign(p string) bool {
 // folder and ** crosses them. A pattern without a slash matches the name in any folder. A
 // folder such as [slug], of a Next.js route, is taken as it is.
 func Compile(patterns []string) (Set, error) {
+	return compile(patterns, false)
+}
+
+// CompileWithRoot also accepts ./ to anchor a name at the repository root.
+// Patterns must use clean paths without parent directory components.
+func CompileWithRoot(patterns []string) (Set, error) {
+	return compile(patterns, true)
+}
+
+func compile(patterns []string, allowRoot bool) (Set, error) {
 	set := make(Set, len(patterns))
 	for i, p := range patterns {
-		if p == "" || strings.HasPrefix(p, "/") || strings.HasPrefix(p, "./") || strings.HasSuffix(p, "/") || foreign(p) {
-			return nil, fmt.Errorf("invalid pattern %q: use a path from the root of the repository with *, ** or ?, such as \"src/**/*.ts\"", p)
+		rooted := false
+		if allowRoot {
+			p, rooted = strings.CutPrefix(p, "./")
 		}
-		if !strings.Contains(p, "/") {
+		if p == "" || strings.HasPrefix(p, "/") || strings.HasPrefix(p, "./") || strings.HasSuffix(p, "/") ||
+			allowRoot && (p == "." || !fs.ValidPath(p)) || foreign(p) {
+			return nil, fmt.Errorf("invalid pattern %q: use a path from the root of the repository with *, ** or ?, such as \"src/**/*.ts\"", patterns[i])
+		}
+		if !rooted && !strings.Contains(p, "/") {
 			p = "**/" + p
 		}
 		var re strings.Builder

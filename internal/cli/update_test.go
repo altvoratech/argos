@@ -237,6 +237,68 @@ func TestUpdateBackupRestoresOnlyItsScope(t *testing.T) {
 	noSetupFile(t, settings)
 }
 
+func TestAgentRollbackRequiresConsentInBothScopes(t *testing.T) {
+	for _, scope := range []string{"project", "user"} {
+		t.Run(scope, func(t *testing.T) {
+			newRepo(t, "")
+			home := isolatedHome(t)
+			root, err := os.Getwd()
+			if err != nil {
+				t.Fatal(err)
+			}
+			paths := []string{".agents/hooks.json", ".opencode/plugins/argos.js"}
+			rollback := []string{"project", "update", "--hooks", "--rollback"}
+			plan := setup.New(root)
+			if scope == "user" {
+				root = home
+				plan = setup.NewUser(root)
+				paths = []string{".gemini/config/hooks.json", "config/opencode/plugins/argos.js"}
+				rollback = []string{"user", "update", "--rollback"}
+			}
+			store, file, _, err := updateStorage(root, scope == "user")
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Back up real installed files without depending on a specific
+			// historical release of either integration.
+			old := map[string][]byte{}
+			for i, agent := range []string{"antigravity", "opencode"} {
+				guided(t, "y\n", scope, "connect", agent)
+				path := paths[i]
+				data, err := plan.Read(path)
+				if err != nil || data == nil {
+					t.Fatalf("missing %s: %v", path, err)
+				}
+				old[path] = data
+				if err := plan.Put(path, append(data, '\n')); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := plan.PlanBackup(store, file); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Apply(); err != nil {
+				t.Fatal(err)
+			}
+			if err := plan.Apply(); err != nil {
+				t.Fatal(err)
+			}
+			guided(t, "n\n", rollback...)
+			for path, original := range old {
+				if !bytes.Equal(setupFile(t, filepath.Join(root, path)), append(original, '\n')) {
+					t.Fatalf("restored %s without approval", path)
+				}
+			}
+			guided(t, "y\n", rollback...)
+			for path, original := range old {
+				if !bytes.Equal(setupFile(t, filepath.Join(root, path)), original) {
+					t.Fatalf("rollback failed to restore %s", path)
+				}
+			}
+		})
+	}
+}
+
 func TestUpdateScanRespectsConsentAndRollback(t *testing.T) {
 	project(t, "version=1\n[verify]\n")
 	isolatedHome(t)

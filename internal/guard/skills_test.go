@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/altvoratech/argos/internal/config"
 	"github.com/altvoratech/argos/internal/docscan"
@@ -156,6 +157,50 @@ func TestSkillAsksUserWithoutGrantingAccess(t *testing.T) {
 	expectGuard(t, s, edit, "")
 }
 
+func TestSkillApprovalSeparatesPromptFromGuidance(t *testing.T) {
+	rules := strings.Replace(skillRules, `on_missing = "deny"`, `on_missing = "ask"`, 1)
+	root := skillProject(t, rules)
+	store := Store{Dir: t.TempDir()}
+	edit := changeSchema(root)
+	edit.Scope, edit.Agent = "global", "main"
+	for _, adapter := range []string{"", "omp", "pi", "opencode"} {
+		edit.Adapter = adapter
+		answer, err := Handle(t.Context(), store, edit)
+		out := answer.Specific
+		if err != nil || out == nil || out.Decision != "ask" || out.Create != nil {
+			t.Fatalf("%q: expected a one-time decision, got %+v %v", adapter, out, err)
+		}
+		for _, want := range []string{"Argos [global]", "skill/schema", `write "src/schema.ts"`, skillPath, "does not count as a read"} {
+			if !strings.Contains(out.Reason, want) {
+				t.Errorf("%q: missing %q in %s", adapter, want, out.Reason)
+			}
+		}
+		if strings.Contains(out.Reason, "Read the entire") || strings.Contains(out.Reason, "Consult the schema") ||
+			!strings.Contains(out.Context, "Read the entire "+skillPath) || strings.Contains(out.Context, "Approval covers") {
+			t.Errorf("%q: wrong audience: %+v", adapter, out)
+		}
+		if strings.Contains(out.Context, "Consult the schema") != (adapter != "") {
+			t.Errorf("%q: project prose must stay out of system reminders: %s", adapter, out.Context)
+		}
+	}
+
+	edit.Adapter = ""
+	edit.Tool = "apply_patch"
+	edit.Input = json.RawMessage(`{"input":"*** Update File: src/schema.ts\n*** Update File: src/view.ts"}`)
+	answer, err := Handle(t.Context(), store, edit)
+	if err != nil || answer.Specific == nil || !strings.Contains(answer.Specific.Reason, "other targets") {
+		t.Fatalf("a batch must not look like approval for one file: %+v %v", answer.Specific, err)
+	}
+	if err := os.Remove(filepath.Join(root, skillPath)); err != nil {
+		t.Fatal(err)
+	}
+	answer, err = Handle(t.Context(), store, changeSchema(root))
+	if err != nil || answer.Specific == nil || !strings.Contains(answer.Specific.Reason, "db is missing or invalid") ||
+		strings.Contains(answer.Specific.Reason, "Run argos") || !strings.Contains(answer.Specific.Context, "Run argos doctor") {
+		t.Fatalf("missing skill must not look like a missed read: %+v %v", answer.Specific, err)
+	}
+}
+
 func TestSkillRequiresFullSuccessfulRead(t *testing.T) {
 	root := skillProject(t, skillRules)
 	s := Store{Dir: t.TempDir()}
@@ -228,6 +273,75 @@ func TestSkillOptInAndDefense(t *testing.T) {
 		t.Fatal(err)
 	}
 	expectGuard(t, s, edit, "missing or invalid")
+}
+
+func TestIsolatedAgentsDoNotShareProofsOrApprovals(t *testing.T) {
+	root := skillProject(t, skillRules)
+	store := Store{Dir: t.TempDir()}
+	read, edit := readSkill(root), changeSchema(root)
+	read.Adapter, read.Agent = "opencode", "worker"
+	edit.Adapter, edit.Agent = read.Adapter, read.Agent
+	expectGuard(t, store, read, "")
+	expectGuard(t, store, edit, "")
+	for _, identity := range []struct{ adapter, session, agent string }{
+		{"opencode", "one", "main"}, {"opencode", "two", "worker"}, {"antigravity", "one", "worker"},
+	} {
+		other := edit
+		other.Adapter, other.Session, other.Agent = identity.adapter, identity.session, identity.agent
+		other.Choice = "approved_once"
+		expectGuard(t, store, other, "skill/schema")
+	}
+	read.Agent = ""
+	if _, err := Handle(t.Context(), store, read); err == nil {
+		t.Fatal("an unidentified agent supplied skill evidence")
+	}
+	rules := strings.Replace(skillRules, `on_missing = "deny"`, `on_missing = "ask"`, 1)
+	skillFile(t, root, "argos.toml", rules)
+	edit.Agent = "sibling"
+	for range 2 {
+		reply, err := Handle(t.Context(), store, edit)
+		if err != nil || reply.Specific == nil || reply.Specific.Decision != "ask" || reply.Specific.Create != nil {
+			t.Fatalf("expected a new per-action decision, got %+v %v", reply.Specific, err)
+		}
+	}
+}
+
+func TestReadOnlyFollowsProjectAcrossAgentWorkspaces(t *testing.T) {
+	root, other := skillProject(t, skillRules), skillProject(t, skillRules)
+	store := Store{Dir: t.TempDir()}
+	if err := store.Set(Permission{Project: root, Rule: ReadOnlyRule, Until: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	for _, adapter := range []string{"opencode", "antigravity"} {
+		for _, agent := range []string{"parent", "child"} {
+			event := Event{Name: "PreToolUse", Session: "shared", Adapter: adapter, Agent: agent, Tool: "write", Cwd: other}
+			event.Input, _ = json.Marshal(map[string]string{"path": filepath.Join(root, "file.txt")})
+			expectGuard(t, store, event, "read-only")
+			event.Tool = "bash"
+			event.Input, _ = json.Marshal(map[string]string{"cwd": root, "command": "touch notes.txt"})
+			expectGuard(t, store, event, "read-only")
+			event.Cwd, event.Tool, event.Input = root, "unknown", nil
+			expectGuard(t, store, event, "read-only")
+		}
+	}
+}
+
+func TestOpenCodePatchTargets(t *testing.T) {
+	root := skillProject(t, skillRules)
+	if err := exec.Command("git", "init", "-q", root).Run(); err != nil {
+		t.Fatal(err)
+	}
+	store := Store{Dir: t.TempDir()}
+	e := Event{Name: "PreToolUse", Session: "main", Agent: "worker", Adapter: "opencode", Tool: "apply_patch", Cwd: root}
+	for body, rule := range map[string]string{
+		"*** Add File: file.txt\n*** Update File: src/schema.ts": "skill/schema",
+		"*** Update File: notes.txt\n*** Move to: .env":          "protected",
+		"*** Delete File: .agents/hooks.json":                    "self-defense",
+		"*** Delete File: .opencode/plugins/argos.js":            "self-defense",
+	} {
+		e.Input, _ = json.Marshal(map[string]string{"input": body})
+		expectGuard(t, store, e, rule)
+	}
 }
 
 func TestConcurrentSkillLimitAndUnreadableState(t *testing.T) {

@@ -133,7 +133,7 @@ func runUpdate(flags *flag.FlagSet, args []string) error {
 			return err
 		}
 		changes.Preview = append(changes.Preview, "Save previous version (replaces this scope's last backup): ~/"+file,
-			"The private backup may include personal Claude settings. It is not encrypted.")
+			"The private backup may include personal Claude or Antigravity settings. It is not encrypted.")
 	}
 	if !p.confirm(changes.Preview, question) {
 		return endPrompt(p.err)
@@ -209,7 +209,7 @@ func restoreUpdate(p *prompts, plan *setup.Plan, root string, user bool) error {
 	for i, path := range paths {
 		paths[i] = "Restore " + filepath.Join(root, path)
 	}
-	return confirmAgents(p, paths, "Restore the previous version?", "Restored the previous version. Restart affected agents.", store, plan)
+	return confirmAgents(p, paths, "Restore the previous version?", "Restored the previous version. Restart affected agents.", nil, store, plan)
 }
 
 func updateGuide(plan *setup.Plan, root string) (bool, error) {

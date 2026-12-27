@@ -14,7 +14,10 @@ import (
 
 var errAgent = errors.New("only a person gives permissions. Run this in a terminal of your own, outside of the agent")
 
-var agents = []string{"claude", "omp", "pi", "ciel", "codex", "opencode", "gemini", "aider", "cursor-agent", "amp", "goose", "copilot"}
+// ErrCancelled stops the operation before the caller performs any writes.
+var ErrCancelled = errors.New("cancelled; no changes made")
+
+var agents = []string{"claude", "omp", "pi", "ciel", "codex", "opencode", "agy", "antigravity", "gemini", "aider", "cursor-agent", "amp", "goose", "copilot"}
 
 // Person fails when an agent may be running this, and asks who is at the terminal to type a
 // word. A program determined to pretend can still do it: this stops an agent that takes the
@@ -49,8 +52,8 @@ func Person(word, question string) error {
 		return err
 	}
 	answer := strings.TrimSpace(typed)
-	if answer == "" {
-		return errors.New("cancelled; no changes made")
+	if answer == "" || strings.EqualFold(answer, "q") {
+		return ErrCancelled
 	}
 	if answer != word {
 		return fmt.Errorf("not confirmed (expected %q); no changes made", word)

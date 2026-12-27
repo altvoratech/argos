@@ -27,6 +27,9 @@ var contextFiles = [...]string{projectMap, references + "documentation.md", rece
 // ContextPaths is the fixed set of additional files eligible for project rollback.
 func ContextPaths() []string { return slices.Clone(contextFiles[:]) }
 
+// Scanned also recognizes an incomplete scan whose references need repair.
+func Scanned(guide []byte) bool { return contextID(guide) != "" }
+
 // InstalledContext distinguishes an ordinary guide from one the user already
 // opted into scanning. Refresh never silently restores a removed integration.
 func InstalledContext(plan *setup.Plan) (bool, error) {

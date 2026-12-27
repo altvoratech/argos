@@ -6,8 +6,10 @@ import (
 	"strings"
 )
 
+const projectTemplate = "version = 1\n\n[verify]\n"
+
 //go:embed argos.example.toml
-var projectTemplate string
+var projectExample string
 
 //go:embed monitoring.example.toml
 var monitoringTemplate string
@@ -22,6 +24,10 @@ func showHelp(topic []string) error {
 		fmt.Println(usage)
 		return nil
 	}
+	if len(topic) == 1 && topic[0] == "config" {
+		fmt.Print(projectExample)
+		return nil
+	}
 	if len(topic) == 1 && helpWord(topic[0]) {
 		fmt.Println(commandHelp["help"])
 		return nil
@@ -29,9 +35,11 @@ func showHelp(topic []string) error {
 	if len(topic) > 1 && (topic[0] == "project" || topic[0] == "user") {
 		if _, ok := commandHelp[strings.Join(topic, " ")]; !ok {
 			switch topic[1] {
-			case "setup", "doctor", "connect", "uninstall", "update", "status":
+			case "connect", "uninstall":
+				return showHelp(topic[1:])
+			case "setup", "doctor", "update", "status":
 				return showHelp(topic[:1])
-			case "init", "docs", "skill", "rules", "validate", "verify", "impact", "allow", "readonly", "context", "requests", "judge":
+			case "init", "docs", "skill", "validate", "verify", "impact", "allow", "readonly":
 				if topic[0] == "project" {
 					return showHelp(topic[1:])
 				}
@@ -62,7 +70,7 @@ Usage: argos <command> [options]
 
   init              Creates the configuration (--user for machine monitoring).
   setup [section]   Guides you through skills, Souei, agents, Git hooks and CI.
-  rules             Suggests verify and skill rules from this project.
+  help config       Prints example project rules without creating files.
   skill             Generates the Argos skill or lists project skills.
   docs              Inspects documentation, project changes and stale context.
   update [--user]   Previews updates to existing project or user integrations.
@@ -75,7 +83,7 @@ Usage: argos <command> [options]
 
 Before an agent acts, once it is connected:
   setup --user      Opt in to agent hooks across projects for this user.
-  connect AGENT     Connects claude, omp or pi in this project by default.
+  connect AGENT     Connects claude, omp, pi, antigravity or opencode here.
   uninstall         Removes matching agent hooks, not the CLI. Choose a scope.
   allow [rule]      Lets agents create files in a protected folder for a while.
   readonly on|off   Closes the project for changes by agents.
@@ -118,12 +126,10 @@ Git hooks, CI, Souei and available rule suggestions.
   docs status         Explain stale context. Use docs report for references.
   skill list          List installed project skills.
   setup agents        Add local hooks or review duplicate project hooks.
+  connect AGENT       Connect claude, omp, pi, antigravity or opencode here.
   uninstall [agent]   Remove project hooks only.
   allow [rule]        Grant temporary permission for a [[guard.create]] rule.
   readonly on|off     Block or re-open changes by connected agents here.
-  context [session]   Measure context-window usage of sessions here.
-  requests [word...]  List agent requests recorded in this project.
-  judge [session]     Ask another model to review a session here.
 
 For global agent hooks: argos user. For details: argos help project update`,
 	"project status": `Usage: argos project [status]
@@ -134,26 +140,30 @@ or argos project rules to inspect suggested rules.`,
 Diagnose this checkout only. Never falls back to ~/.config/argos/argos.toml.
 Works without argos.toml to report the missing project config alongside Git
 and agent hook scopes. Missing requirements exit with 3.`,
-	"rules": `Usage: argos rules [--json | --toml | --apply]
-       argos project rules [--json | --toml | --apply]
+	"project rules": `Usage: argos project rules [--json | --toml | --apply]
 
 Suggests project rules from tracked files, manifests, locale folders, Souei
 availability and installed skills without modifying files by default.
 
   (no flag)  Prints a read-only summary with reasons and unconfigured skills.
   --json     Prints JSON for scripts and agents.
-  --toml     Prints ready-to-review TOML snippets without writing argos.toml.
+  --toml     Prints a single TOML proposal, not a replacement for your config.
   --apply    Select suggestions interactively in your own terminal, preview,
              type apply to confirm and keep a private backup for
              argos project restore ID. Refuses to run inside an agent.
+
+Select by number. "all" selects static Git checks only. Select Souei, scripts
+and skill requirements individually. Commands run on working files and may
+have side effects. One backup includes refreshed guides and scanned context.
+Enter or q cancels at selection. Enter or q cancels at final confirmation.
 
 Skips untracked files in Git, sensitive names and explicit links/structure
 opt-outs. Never echoes package.json script bodies or guesses file patterns
 for custom skills.`,
 	"project update": `Usage: argos project update [--souei]
 
-Select numbered items to change rule scopes, remove obsolete rules or
-archive skill files. Enter selects nothing and only refreshes existing
+Select numbered items to add suggested rules, change scopes, remove obsolete
+rules or archive skills. Enter selects nothing and only refreshes existing
 guides. Type q to cancel. No missing path or unused skill is auto-removed.
 Review the plan in your own terminal; type apply to confirm. Backups
 are private, not encrypted. Undo with argos project restore ID.
@@ -170,7 +180,7 @@ Account hooks across ALL projects. No action shows status.
   update [--backup]      Refresh installed global hooks only.
   update --rollback      Restore the previous account backup.
   doctor                 Check the account and compare project hooks.
-  connect AGENT          Connect claude, omp or pi for this account.
+  connect AGENT          Connect claude, omp, pi, antigravity or opencode.
   uninstall [AGENT]      Remove global hooks.
 
 Never changes project rules or skills. For those: argos project update.
@@ -198,7 +208,8 @@ For an existing scanned project, skip the documentation refresh (default),
 choose a local scan, or run the installed Souei after confirmation.
 
   --backup    Save one private copy of replaced files for this scope.
-              May include personal Claude settings. Not a binary backup.
+              May include personal Claude or Antigravity settings.
+              Not a binary backup.
   --rollback  Restore the saved version unless files changed or were removed.
 
 Review the file list and confirm once. Enter declines. Missing integrations
@@ -207,11 +218,12 @@ Does not upgrade the CLI, install packages or change rules, Git hooks or CI.`,
 
 	"update --user": `Usage: argos update --user [--backup | --rollback]
 
-Refresh existing Claude Code, Oh My Pi and Pi integrations for ALL projects
-of this user. Review the file list and confirm once. Enter declines.
+Refresh existing Claude Code, Oh My Pi, Pi, Antigravity CLI and OpenCode v2
+integrations for ALL projects of this user. Review the file list and confirm
+once. Enter declines.
 No new connections or project changes. Restart affected agents.
 Use --backup to save the previous files, or --rollback to restore them.
-Backups may include Claude settings. They do not include the CLI binary.
+Backups may include Claude or Antigravity settings, not the CLI binary.
 Use argos doctor --user to inspect, or argos setup --user to add an agent.`,
 
 	"setup": `Usage: argos setup [skills|docs|souei|agents|hooks|ci]
@@ -219,13 +231,14 @@ Use argos doctor --user to inspect, or argos setup --user to add an agent.`,
 
 Shows the project and suggested source patterns. Press Enter to keep defaults
 or type q to cancel. Nothing is written until you approve the proposed changes.
-With no section, visits available project sections. Only --user opens the
+With no section, also offers suggested Git checks. Only --user opens the
 separate all-projects agent setup. Installing the CLI never connects agents.
 
   skills   Choose basic checks or context for both skills and freshness.
   docs     Suggest Git rules and optionally configure documentation checks.
   souei    Enable or disable structure checks without installing packages.
-  agents   Add project hooks for Claude Code, Oh My Pi or Pi.
+  agents   Add project hooks for Claude Code, Oh My Pi, Pi, Antigravity CLI
+           or OpenCode v2.
   hooks    Install Git commit-msg and pre-push checks.
   ci       Create a GitHub Actions workflow for a locked npm project.
 
@@ -234,12 +247,13 @@ Example: argos setup skills`,
 	"setup --user": `Usage: argos setup --user
 
 Install new agent hooks for ALL projects of the current user.
+Available: claude, omp, pi, antigravity (agy) and opencode (v2 only).
 Choose each agent separately. Enter means no. Check the file preview before
 confirming. No Git repository, project configuration or package is required.
 Use a permanent native or global installation. No project files are changed.
 See also: argos doctor --user, argos update --user, argos uninstall --user.`,
 
-	"uninstall": `Usage: argos uninstall --user|--project [claude|omp|pi]
+	"uninstall": `Usage: argos uninstall --user|--project [` + agentNames + `]
 
 Remove matching Argos agent integrations after preview and confirmation.
 Choose exactly one scope: --user affects all projects for this account;
@@ -325,14 +339,13 @@ Existing reach and variables rules are independent of this setting.`,
 
 	"setup agents": `Usage: argos setup agents
 
-Choose Claude Code, Oh My Pi or Pi for this Git project. Skips agents with
-user hooks to avoid duplicate prompts. If both scopes exist, offers to remove
-the project hook and keep the global hook and project rules. Adds missing
-Claude hooks without replacing other settings. Run argos update to refresh
-existing project integrations.
-Restart your agent after confirmation.
-OMP loads the TypeScript extension itself. A native Argos installation needs
-no package.json or node_modules in the project.`,
+Choose Claude Code, Oh My Pi, Pi, Antigravity CLI or OpenCode v2 for this
+Git project. Enter skips an agent. Agents with user hooks are skipped to avoid
+duplicate prompts. If both scopes exist, you can remove the project hook and
+keep the global hook and project rules. Preserves unrelated settings.
+Restart your agent after confirmation. Use argos update to refresh installed
+project integrations. A native Argos installation needs no package.json or
+node_modules in the project. See argos help connect for limits.`,
 
 	"init": `Usage: argos init [--skill [--guard-skills]] [--souei]
        argos init --setup
@@ -340,7 +353,8 @@ no package.json or node_modules in the project.`,
 
 Creates argos.toml in the current folder. It never replaces an existing one.
 The project starts with staged secret detection and no monitoring.
-A plain init offers guided setup in a terminal. Scripts get the project template.
+A plain init offers guided setup in a terminal. Scripts get a minimal file.
+For commented examples, see argos help config.
 For an existing project, use argos setup.
 
   --setup   Start guided setup directly. Use this option alone.
@@ -417,6 +431,9 @@ Use --user to check installed user integrations for available updates
 without requiring argos.toml. Project hooks are shown for comparison.
 
 Checks Argos, the configuration, state directory, tools and agent integrations.
+File detection does not verify runtime activation.
+` + antigravityLimit + `
+` + openCodeLimit + `
 Reports stale project context. Use argos docs status for causes. Required
 context must be current; optional context is informational.
 It does not run sensors, contact services or change files. Missing requirements
@@ -453,7 +470,7 @@ Examples:
 
 	"context": `Usage: argos context [options] [session]
 
-Measures how a session of Oh My Pi, Pi or Ciel used the context window: size,
+Measures how an Oh My Pi or Pi session used the context window: size,
 cost, what filled it, what each compaction made the agent read again and, for
 each [[area]], whether its files are still in the window.
 
@@ -471,7 +488,7 @@ Examples:
 	"requests": `Usage: argos requests [options] [word...]
 
 Lists, in order of time, what people asked in every session of this project in
-Oh My Pi, Pi, Ciel and Claude Code, and what the agent did after each request.
+Oh My Pi, Pi and Claude Code, and what the agent did after each request.
 With words, only the requests that have one of them.
 
   --alerts         Only requests for no changes that were followed by changes, and
@@ -517,13 +534,24 @@ Examples:
   argos judge --model gpt-6.3-astra --last 5
   argos judge 01a2af98 --with claude --model sonnet`,
 
-	"connect": `Usage: argos connect claude|omp|pi [--user]
+	"connect": `Usage: argos connect ` + agentNames + ` [--user]
 
-Without --user creates a new hook in this project only: .claude/settings.json,
-.omp/extensions/argos.ts or .pi/extensions/argos.ts. Never replaces an existing
-project file. For a guided project merge, run argos setup agents.
-With --user previews installation for ALL projects of this user.
-Only confirmation saves changes. Use a permanent native or global installation.
+Default scope: this Git project only. Claude, OMP and Pi create a new file
+directly (.claude/settings.json, .omp/extensions/argos.ts or
+.pi/extensions/argos.ts). For a guided project merge, use argos setup agents.
+Antigravity CLI and OpenCode always preview changes and require confirmation:
+  antigravity  .agents/hooks.json (preserves unrelated hooks)
+  opencode     .opencode/plugins/argos.js
+
+With --user, preview and confirm installation for ALL projects of this user.
+Use a permanent native or global installation. Antigravity CLI uses
+~/.gemini/config/hooks.json. OpenCode uses opencode/plugins/argos.js under
+$XDG_CONFIG_HOME (default ~/.config). Restart the agent after installation.
+
+` + antigravityLimit + `
+` + openCodeLimit + `
+Approvals for these two agents apply to one action only. Each agent needs
+its own full skill read. Use argos doctor to inspect files, not live coverage.
 
 OMP loads .omp/extensions/argos.ts from the directory where you start it.
 With a native Argos binary the project needs no Node.js packages. A project
@@ -537,8 +565,9 @@ To disconnect, run argos uninstall --project or argos uninstall --user.`,
 
 	"allow": `Usage: argos allow [rule] [--for 2h] [--end]
 
-Lets agents create files in a folder protected by [[guard.create]], for up to
-24 hours. Without a rule, shows the permissions still valid here.
+Grants temporary permission to create files in a folder protected by
+[[guard.create]], for up to 24 hours. Antigravity CLI and OpenCode require
+a separate decision for each action. Without a rule, shows current permissions.
 
 It asks for a confirmation at the terminal and refuses to run inside of an
 agent. Use a terminal of your own.
@@ -557,11 +586,11 @@ you open it. Only a person can run "off".
 Without this command, a message such as "do not change anything" already closes
 the session in which it was sent, until your next message.`,
 
-	"guard": `Usage: argos guard [--scope=global|project]
+	"guard": `Usage: argos guard [--scope=global|project] [--adapter=antigravity|opencode]
 
-Reads one event of an agent from its input, in the format of the hooks of
-Claude Code, and answers whether the action goes on, asks you or is refused.
-Connected agents run it. To connect one: argos connect claude
+Reads one agent event from standard input and answers whether the action
+goes on, asks you or is refused. Generated hooks select the adapter; the
+default uses the Claude Code event format. See argos help connect.
 Generated hooks set --scope to label the connection in denials and approval
 requests. Both scopes enforce project rules. It does not grant permission.
 

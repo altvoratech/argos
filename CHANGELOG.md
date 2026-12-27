@@ -8,8 +8,12 @@ First version (0.1.0), pending npm publication.
 
 ### Added
 
-- `argos project rules` (and `argos rules`) suggests missing `verify.root`, `verify.required`, `verify.links`, `verify.structure`, `verify.together`, `verify.same_keys`, `verify.command` and `guard.skills.require` rules from tracked files, manifests, locale folders, installed skills and Souei availability. Read-only by default, with `--toml`, `--json` and interactive human-confirmed `--apply` (with private backup for `argos project restore ID`).
-- `argos project` now also scopes `allow`, `readonly`, `context`, `requests` and `judge` (keeping `judge --project`) to the current checkout.
+- Optional Antigravity CLI and OpenCode v2 connections, with separate project and user setup, updates, backup and removal. The new integrations isolate skill reads by agent, request approval per action and identify the acting agent in decisions and optional project logs.
+- Project read-only protection follows explicit file targets and tool working directories across agent workspaces.
+
+- `argos project rules` previews suggested checks as text, JSON or a single TOML document. `--apply`, guided setup and project review offer numbered choices. `all` selects static Git checks only; commands, Souei and skill checks require separate choices.
+- `argos project allow` and `argos project readonly` manage project permissions. Session analysis remains separate.
+- In `verify.same_keys`, `./en.json` selects a root translation without matching nested files of the same name.
 - `argos project` status now reports project agent hook freshness, Git hooks, CI workflow readiness, Souei availability and available rule suggestion counts. `argos project update` also notifies when project agent hooks need `argos project update --hooks`.
 
 - `argos project` shows local rules, skill requirements and active hook scopes. `argos user` manages account integrations separately.
@@ -51,7 +55,8 @@ First version (0.1.0), pending npm publication.
 
 ### Changed
 
-- Interactive selection and confirmation prompts (`argos project rules --apply`, `argos project update`, and human-confirmed actions) now show explicit defaults, examples, and cancellation instructions; `--apply` also omits redundant mode hints. Empty confirmation returns `cancelled; no changes made` instead of `not confirmed`, and a mismatched word names the expected word.
+- New project configurations contain only staged secret detection and selected settings. `argos help config` prints commented examples.
+- Rule changes refresh existing guides and scanned context in the same preview. Suggested rule changes require a person, show any skill requirements being reactivated and include a private backup for `argos project restore ID`. Enter or `q` cancels a project review without reporting a failed check.
 - `argos project doctor` now inspects the current checkout only and never falls back to `~/.config/argos/argos.toml`, reporting a missing project config while still inspecting Git and agent hooks. Plain `argos doctor` labels a user monitoring fallback explicitly, and `argos doctor --user` notes a separate monitoring configuration when present. Project and plain `doctor` report outdated project agent hooks.
 - `argos setup souei` and `argos project` now report whether Souei is detected in the project, including broken local installations.
 
@@ -66,8 +71,14 @@ First version (0.1.0), pending npm publication.
 
 - `argos help`, project initialization and the npm package now introduce Git checks and agent permissions first. Monitoring and session analysis commands remain available. Existing configurations are unchanged.
 
+### Removed
+
+- `context`, `requests` and `judge` no longer discover Ciel sessions. Existing session files are untouched.
+
 ### Fixed
 
+- Skill approvals now tell you which file the agent wants to access, which rule applies and what a one-time exception means. The agent, not the person approving, is responsible for reading the skill.
+- OpenCode v2 now shows Argos approvals in **Permission required** instead of waiting for an invisible form. Update the connection and restart OpenCode. Only **Allow once** for the pending request counts.
 - Agent management now recommends `argos project update --hooks` for project scope and `argos user update` for user scope instead of always printing `argos update --user`.
 - `argos setup docs` now bounds Git inspection with a timeout, matching `argos docs` and `argos project`.
 - Printing a literal example or searching for a pattern no longer counts as opening a sensitive file. Input redirections are still checked. Connected agents must request approval to change GitHub Actions workflows.

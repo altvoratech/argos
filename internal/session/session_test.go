@@ -118,6 +118,10 @@ func TestRequests(t *testing.T) {
 	write(".omp/agent/sessions/y/2026_cccc.jsonl", strings.ReplaceAll(header, "/app", "/app-other")+
 		`{"type":"message","timestamp":"2026-01-02T10:00:00Z","message":{"role":"user","content":"of another project"}}`+"\n")
 
+	// A retired agent's logs can have the same format and project directory.
+	write(".ciel/agent/sessions/x/2026_zzzz.jsonl", header+
+		`{"type":"message","timestamp":"2026-01-03T10:00:00Z","message":{"role":"user","content":"old request"}}`+"\n")
+
 	got, err := Requests("/app")
 	if err != nil || len(got) != 2 {
 		t.Fatalf("%v: %+v", err, got)
@@ -136,6 +140,6 @@ func TestRequests(t *testing.T) {
 		t.Errorf("by identifier: %+v %v", o, err)
 	}
 	if _, err := Find("zzz", "/app"); err == nil {
-		t.Error("found a session that does not exist")
+		t.Error("discovered a retired agent's session by ID")
 	}
 }

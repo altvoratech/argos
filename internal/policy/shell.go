@@ -1015,7 +1015,7 @@ func (i *inspection) argos(c command) {
 	for word, args := c.binary, c.args; ; {
 		match := isArgos(word)
 		if !match && strings.ContainsRune(word, '/') && len(args) > 0 &&
-			(slices.Contains([]string{"guard", "allow", "readonly", "skill", "docs", "init", "update", "setup", "uninstall", "connect", "project", "user", "--"}, args[0]) ||
+			(slices.Contains([]string{"guard", "allow", "readonly", "skill", "docs", "init", "update", "setup", "uninstall", "connect", "project", "user", "--", ""}, args[0]) ||
 				scopeFlag(args[0]) != "") {
 			path, err := canonical(c.cwd, word)
 			match = err == nil && isArgos(path)
@@ -1080,17 +1080,34 @@ func (i *inspection) argosAction(c command, args []string) {
 	case "restore":
 		i.add(Deny, "self-defense", "Only the user restores project rules and skills in a separate terminal.", c.head)
 		return
+	case "rules":
+		if c.stdinArgs || slices.ContainsFunc(args[1:], func(arg string) bool {
+			if arg == "" || strings.ContainsAny(arg, "*?[") {
+				return true
+			}
+			key, value, assigned := strings.Cut(arg, "=")
+			if key != "-apply" && key != "--apply" {
+				return false
+			}
+			if !assigned {
+				return true
+			}
+			// Only an explicit Go boolean false is known not to request a write.
+			apply, err := strconv.ParseBool(value)
+			return err != nil || apply
+		}) {
+			i.add(Deny, "self-defense", "Only the user applies project rules in a separate terminal.", c.head)
+		}
+		return
 	case "setup", "uninstall", "connect", "update":
 		if len(args) > 1 && slices.Contains([]string{"help", "--help", "-h"}, args[1]) ||
 			len(args) == 3 && slices.Contains([]string{"help", "--help", "-h"}, args[2]) ||
 			len(args) == 4 && (args[3] == "--help" || args[3] == "-h") {
 			return
 		}
-		// Project connect stays available. A computed argument or input from
-		// xargs could select --user even without a visible scope flag.
-		if args[0] == "connect" && !user && !c.stdinArgs && !slices.ContainsFunc(args[1:], func(arg string) bool {
-			return arg == "" || scopeFlag(arg) == "user"
-		}) {
+		// Only legacy project launchers support noninteractive connection.
+		if args[0] == "connect" && !user && !c.stdinArgs && len(args) == 2 &&
+			slices.Contains([]string{"claude", "omp", "pi"}, args[1]) {
 			return
 		}
 		i.add(Deny, "self-defense", "Only the user runs setup or manages agent integrations in a separate terminal.", c.head)

@@ -18,19 +18,21 @@ func isolatedHome(t *testing.T) string {
 	return home
 }
 
+const selectAllAgents = "y\ny\ny\ny\ny\n"
+
 func TestUserSetupRequiresExplicitConsent(t *testing.T) {
 	t.Chdir(t.TempDir())
 	home := isolatedHome(t)
 	for _, args := range [][]string{{"setup", "--user", "agents"}, {"uninstall"}, {"uninstall", "--user", "--project"}, {"uninstall", "--user", "unknown"}} {
-		stdin(t, "y\ny\ny\ny\n")
+		stdin(t, selectAllAgents+"y\n")
 		if _, err := output(t, args...); err == nil {
 			t.Fatalf("ambiguous scope: %v", args)
 		}
 	}
-	for _, input := range []string{"\n\n\n", "y\nq\n", "y\ny\ny\n", "y\ny\ny\n\n", "y\ny\ny\nn\n"} {
+	for _, input := range []string{"\n\n\n\n\n", "y\nq\n", selectAllAgents, selectAllAgents + "\n", selectAllAgents + "n\n"} {
 		stdin(t, input)
 		out, err := output(t, "setup", "--user")
-		if !strings.Contains(out, "all projects") || (err != nil) != (input == "y\ny\ny\n") {
+		if !strings.Contains(out, "all projects") || (err != nil) != (input == selectAllAgents) {
 			t.Fatalf("unexpected user preview: %q %v", out, err)
 		}
 	}
@@ -40,13 +42,15 @@ func TestUserSetupRequiresExplicitConsent(t *testing.T) {
 	}
 	// An agent not on PATH may be launched by an IDE. Presence is not consent.
 	t.Setenv("PATH", t.TempDir())
-	out := guided(t, "n\ny\nn\ny\n", "setup", "--user")
+	out := guided(t, "n\ny\nn\nn\nn\ny\n", "setup", "--user")
 	omp := filepath.Join(home, ".omp/agent/extensions/argos.ts")
 	if !strings.Contains(out, "not on PATH") || !strings.Contains(out, omp) || !doctorHook("omp", omp) {
 		t.Fatalf("selected hook not installed: %s", out)
 	}
 	noSetupFile(t, filepath.Join(home, ".claude"))
 	noSetupFile(t, filepath.Join(home, ".pi"))
+	noSetupFile(t, filepath.Join(home, ".gemini"))
+	noSetupFile(t, filepath.Join(home, "config/opencode"))
 	if files, err := os.ReadDir("."); err != nil || len(files) != 0 {
 		t.Fatalf("user setup touched the checkout: %v %v", files, err)
 	}
@@ -59,6 +63,93 @@ func TestUserSetupRequiresExplicitConsent(t *testing.T) {
 	}
 }
 
+func TestAgentConnectRequiresPreviewInBothScopes(t *testing.T) {
+	newRepo(t, "")
+	home := isolatedHome(t)
+	for _, tc := range []struct{ agent, project, account, warning string }{
+		{"antigravity", ".agents/hooks.json", ".gemini/config/hooks.json", "fail open"},
+		{"opencode", ".opencode/plugins/argos.js", "config/opencode/plugins/argos.js", "OpenCode v2 only"},
+	} {
+		for _, scope := range []string{"project", "user"} {
+			path := tc.project
+			if scope == "user" {
+				path = filepath.Join(home, tc.account)
+			}
+			for _, answer := range []string{"", "\n", "n\n", "q\n"} {
+				stdin(t, answer)
+				out, err := output(t, scope, "connect", tc.agent)
+				if (err != nil) != (answer == "") || !strings.Contains(out, "Proposed changes:") ||
+					!strings.Contains(out, path) || !strings.Contains(out, tc.warning) {
+					t.Fatalf("%s %s preview: %s %v", scope, tc.agent, out, err)
+				}
+				noSetupFile(t, path)
+			}
+			guided(t, "y\n", scope, "connect", tc.agent)
+			before := setupFile(t, path)
+			status := guided(t, "", scope, "status")
+			if !strings.Contains(status, "Argos hook: "+scope) || !strings.Contains(status, tc.warning) ||
+				!strings.Contains(status, "runtime activation") {
+				t.Fatalf("%s %s status: %s", scope, tc.agent, status)
+			}
+			guided(t, "n\n", scope, "uninstall", tc.agent)
+			if !bytes.Equal(before, setupFile(t, path)) {
+				t.Fatalf("declined removal changed %s", path)
+			}
+			guided(t, "y\n", scope, "uninstall", tc.agent)
+			if doctorHook(tc.agent, path) {
+				t.Fatalf("removal left an Argos hook in %s", path)
+			}
+		}
+	}
+	noSetupFile(t, "node_modules")
+}
+
+func TestModifiedAgentFilesRequireReviewAcrossScopes(t *testing.T) {
+	newRepo(t, "")
+	home := isolatedHome(t)
+	const settings = `{"argos":{"enabled":false,"command":"private-command"}}`
+	const plugin = "// Created by: argos connect opencode\r\n// private-change\r\n"
+	doctorFile(t, ".agents/hooks.json", settings, 0o600)
+	doctorFile(t, ".opencode/plugins/argos.js", plugin, 0o600)
+	out := guided(t, "", "project", "doctor")
+	if strings.Count(out, "project: Manual review required") != 2 || strings.Contains(out, "private-") {
+		t.Fatalf("doctor misreported or exposed edited hooks: %s", out)
+	}
+	for _, args := range [][]string{
+		{"user", "connect", "antigravity"}, {"user", "connect", "opencode"},
+		{"project", "uninstall", "antigravity"}, {"project", "uninstall", "opencode"},
+		{"project", "update", "--hooks"},
+	} {
+		stdin(t, "y\n")
+		out, err := output(t, args...)
+		if err == nil || strings.Contains(out+err.Error(), "private-") {
+			t.Fatalf("%v accepted or exposed a conflict: %s %v", args, out, err)
+		}
+	}
+	if string(setupFile(t, ".agents/hooks.json")) != settings || string(setupFile(t, ".opencode/plugins/argos.js")) != plugin {
+		t.Fatal("modified personal agent files")
+	}
+	noSetupFile(t, filepath.Join(home, ".gemini"))
+	noSetupFile(t, filepath.Join(home, "config"))
+}
+
+func TestUserConnectDoesNotAcceptEditedAgentMarkers(t *testing.T) {
+	t.Chdir(t.TempDir())
+	home := isolatedHome(t)
+	for _, tc := range []struct{ agent, path, content string }{
+		{"antigravity", ".gemini/config/hooks.json", `{"argos":{"enabled":false}}`},
+		{"opencode", "config/opencode/plugins/argos.js", "// Created by: argos connect opencode\n// edited\n"},
+	} {
+		path := filepath.Join(home, tc.path)
+		doctorFile(t, path, tc.content, 0o600)
+		stdin(t, "y\n")
+		if _, err := output(t, "user", "connect", tc.agent); err == nil || string(setupFile(t, path)) != tc.content {
+			t.Fatalf("accepted or changed an edited %s integration: %v", tc.agent, err)
+		}
+	}
+	noSetupFile(t, filepath.Join(home, "config/argos/integrations.json"))
+}
+
 func TestAgentScopeSwitchPreservesUserSettings(t *testing.T) {
 	newRepo(t, "")
 	home := isolatedHome(t)
@@ -66,32 +157,33 @@ func TestAgentScopeSwitchPreservesUserSettings(t *testing.T) {
 	const custom = `{"theme":"dark","hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"personal-command"}]}]}}`
 	settings := filepath.Join(home, ".claude/settings.json")
 	doctorFile(t, settings, custom, 0o600)
-	guided(t, "y\ny\ny\ny\n", "setup", "agents")
+	guided(t, selectAllAgents+"y\n", "setup", "agents")
 	if string(setupFile(t, settings)) != custom {
 		t.Fatal("project setup changed user settings")
 	}
-	for _, agent := range []string{"claude", "omp", "pi"} {
+	for _, agent := range []string{"claude", "omp", "pi", "antigravity", "opencode"} {
 		stdin(t, "y\n")
 		if _, err := output(t, "connect", agent, "--user"); err == nil || !strings.Contains(err.Error(), "project hook") {
 			t.Fatalf("user setup duplicated %s: %v", agent, err)
 		}
 	}
-	guided(t, "y\ny\ny\ny\n", "uninstall", "--project")
+	guided(t, selectAllAgents+"y\n", "uninstall", "--project")
 	noSetupFile(t, ".omp/extensions/argos.ts")
 	noSetupFile(t, ".pi/extensions/argos.ts")
-	if doctorHook("claude", ".claude/settings.json") {
-		t.Fatal("project removal left an active Claude hook")
+	noSetupFile(t, ".opencode/plugins/argos.js")
+	if doctorHook("antigravity", ".agents/hooks.json") || doctorHook("claude", ".claude/settings.json") {
+		t.Fatal("project removal left an Argos hook")
 	}
-	out := guided(t, "y\ny\ny\ny\n", "setup", "--user")
+	out := guided(t, selectAllAgents+"y\n", "setup", "--user")
 	if strings.Contains(out, "personal-command") || !doctorHook("claude", settings) {
 		t.Fatalf("user merge leaked or missed settings: %s", out)
 	}
-	guided(t, "y\ny\ny\n", "setup", "--user") // no second confirmation or write
+	guided(t, "", "setup", "--user") // no second confirmation or write
 	out = guided(t, "", "setup", "agents")
-	if strings.Count(out, "Skipping project installation") != 3 {
+	if strings.Count(out, "Skipping project installation") != 5 {
 		t.Fatalf("project setup offered a second installation: %s", out)
 	}
-	for _, agent := range []string{"claude", "omp", "pi"} {
+	for _, agent := range []string{"claude", "omp", "pi", "antigravity", "opencode"} {
 		if _, err := output(t, "connect", agent); err == nil || !strings.Contains(err.Error(), "user hook") {
 			t.Fatalf("project connect duplicated %s: %v", agent, err)
 		}
@@ -112,30 +204,32 @@ func TestConsolidateAgentHooks(t *testing.T) {
 	before := setupFile(t, "argos.toml")
 	const personal = `{"permissions":{"allow":["Read"]}}`
 	doctorFile(t, ".claude/settings.json", personal, 0o600)
-	guided(t, "y\ny\ny\ny\n", "setup", "agents")
+	guided(t, selectAllAgents+"y\n", "setup", "agents")
 	root, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
 	// A user can connect elsewhere without knowing this checkout has hooks.
 	t.Chdir(home)
-	guided(t, "y\ny\ny\ny\n", "setup", "--user")
+	guided(t, selectAllAgents+"y\n", "setup", "--user")
 	t.Chdir(root)
-	for _, answer := range []string{"\n\n\n", "y\ny\ny\n\n", "y\ny\ny\nq\n"} {
+	for _, answer := range []string{"\n\n\n\n\n", selectAllAgents + "\n", selectAllAgents + "q\n"} {
 		guided(t, answer, "setup", "agents")
-		for _, file := range []string{".claude/settings.json", ".omp/extensions/argos.ts", ".pi/extensions/argos.ts"} {
+		for _, file := range []string{".claude/settings.json", ".omp/extensions/argos.ts", ".pi/extensions/argos.ts", ".agents/hooks.json", ".opencode/plugins/argos.js"} {
 			setupFile(t, file)
 		}
 	}
-	guided(t, "y\ny\ny\n", "setup", "--user")
-	out := guided(t, "y\ny\ny\ny\n", "setup", "agents")
-	if strings.Count(out, "keep global hook") != 3 || doctorHook("claude", ".claude/settings.json") ||
+	guided(t, "", "setup", "--user")
+	out := guided(t, selectAllAgents+"y\n", "setup", "agents")
+	if strings.Count(out, "keep global hook") != 5 || doctorHook("claude", ".claude/settings.json") ||
 		!bytes.Contains(setupFile(t, ".claude/settings.json"), []byte("Read")) {
 		t.Fatalf("project settings were not consolidated safely: %s", out)
 	}
 	noSetupFile(t, ".omp/extensions/argos.ts")
 	noSetupFile(t, ".pi/extensions/argos.ts")
-	if !userHook("claude") || !userHook("omp") || !userHook("pi") || !bytes.Equal(before, setupFile(t, "argos.toml")) {
+	noSetupFile(t, ".opencode/plugins/argos.js")
+	if doctorHook("antigravity", ".agents/hooks.json") || !userHook("antigravity") || !userHook("opencode") ||
+		!userHook("claude") || !userHook("omp") || !userHook("pi") || !bytes.Equal(before, setupFile(t, "argos.toml")) {
 		t.Fatal("consolidation changed user hooks or project rules")
 	}
 }
@@ -158,15 +252,22 @@ func TestUpdateUserDoesNotReconnectRemovedAgents(t *testing.T) {
 	guided(t, "", "update", "--user")
 	noSetupFile(t, "config")
 	noSetupFile(t, ".claude")
-	guided(t, "y\ny\ny\ny\n", "setup", "--user")
+	guided(t, selectAllAgents+"y\n", "setup", "--user")
 	const settings = ".claude/settings.json"
 	const omp = ".omp/agent/extensions/argos.ts"
+	const plugin = "config/opencode/plugins/argos.js"
+	const hooks = ".gemini/config/hooks.json"
+	const personalHooks = `{"personal":{"enabled":true}}`
 	const record = "config/argos/integrations.json"
 	before := legacySettings(t, settings, "global")
 	metadata := setupFile(t, record)
 	if err := os.Remove(omp); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Remove(plugin); err != nil {
+		t.Fatal(err)
+	}
+	doctorFile(t, hooks, personalHooks, 0o600)
 	report := guided(t, "", "doctor", "--user")
 	for _, text := range []string{"Update available", "Not installed", "Up to date", "argos user update"} {
 		if !strings.Contains(report, text) {
@@ -176,7 +277,7 @@ func TestUpdateUserDoesNotReconnectRemovedAgents(t *testing.T) {
 	if _, err := output(t, "update"); err == nil {
 		t.Fatal("treated home as a project")
 	}
-	guided(t, "n\n", "setup", "--user")
+	guided(t, "n\nn\nn\n", "setup", "--user")
 	for _, answer := range []string{"\n", "n\n", "q\n", ""} {
 		stdin(t, answer)
 		out, err := output(t, "update", "--user")
@@ -199,12 +300,16 @@ func TestUpdateUserDoesNotReconnectRemovedAgents(t *testing.T) {
 		t.Fatal("restored manually removed Claude hooks")
 	}
 	noSetupFile(t, omp)
+	noSetupFile(t, plugin)
+	if string(setupFile(t, hooks)) != personalHooks {
+		t.Fatal("update restored the removed Antigravity group or changed unrelated hooks")
+	}
 }
 
 func TestUpdateProjectPreviewsGuideAndHookTogether(t *testing.T) {
 	newRepo(t, "")
 	home := isolatedHome(t)
-	guided(t, "y\nn\nn\ny\n", "setup", "agents")
+	guided(t, "y\nn\nn\nn\nn\ny\n", "setup", "agents")
 	guided(t, "", "skill", "init")
 	const settings = ".claude/settings.json"
 	const guide = ".agents/skills/argos/SKILL.md"
@@ -235,6 +340,44 @@ func TestUpdateProjectPreviewsGuideAndHookTogether(t *testing.T) {
 	guided(t, "", "update")
 }
 
+func TestNativeAgentWireDecisions(t *testing.T) {
+	isolatedHome(t)
+	dir, _ := json.Marshal(t.TempDir())
+	agy := `{"hookEventName":"PreToolUse","rootConversationId":"root","conversationId":"child","cwd":` + string(dir) +
+		`,"toolCall":{"id":"request","name":"read_file","args":{"Path":".env"}}}`
+	oc := `{"hook_event_name":"PreToolUse","session_id":"child","agent_id":"build","cwd":` + string(dir) +
+		`,"argos_adapter":"omp","argos_scope":"project","argos_call":"request","tool_name":"read","tool_input":{"path":".env"}}`
+	for _, tc := range []struct{ host, payload, want string }{
+		{"antigravity", agy, "deny"},
+		{"antigravity", strings.Replace(agy, ".env", "notes", 1), "allow"},
+		{"antigravity", strings.Replace(agy, "read_file", "manage_task", 1), "force_ask"},
+		{"antigravity", agy + "{}", "deny"},
+		{"opencode", oc, "deny"},
+		{"opencode", strings.Replace(oc, ".env", "notes", 1), ""},
+		{"opencode", strings.Replace(oc, "read", "unknown", 1), "ask"},
+		{"opencode", oc + "{}", "deny"},
+		{"opencode", strings.Replace(oc, `"agent_id":"build"`, `"agent_id":""`, 1), "deny"},
+	} {
+		stdin(t, tc.payload)
+		out, err := output(t, "guard", "--scope=global", "--adapter="+tc.host)
+		var reply struct {
+			Decision string
+			Specific *struct {
+				Decision string `json:"permissionDecision"`
+			} `json:"hookSpecificOutput"`
+		}
+		if err != nil || json.Unmarshal([]byte(out), &reply) != nil {
+			t.Fatalf("%s: expected a JSON decision: %s %v", tc.host, out, err)
+		}
+		if reply.Specific != nil {
+			reply.Decision = reply.Specific.Decision
+		}
+		if reply.Decision != tc.want || (tc.payload == agy || tc.payload == oc) && !strings.Contains(out, "Argos [global] (secret)") {
+			t.Fatalf("%s: wanted %q, got %s", tc.host, tc.want, out)
+		}
+	}
+}
+
 func TestHookScopeIsNotAnEventField(t *testing.T) {
 	t.Chdir(t.TempDir())
 	isolatedHome(t)
@@ -260,14 +403,14 @@ func TestHookScopeIsNotAnEventField(t *testing.T) {
 func TestUserIntegrationsRefuseEditedFilesAtomically(t *testing.T) {
 	t.Chdir(t.TempDir())
 	home := isolatedHome(t)
-	guided(t, "y\ny\ny\ny\n", "setup", "--user")
+	guided(t, selectAllAgents+"y\n", "setup", "--user")
 	pi := filepath.Join(home, ".pi/agent/extensions/argos.ts")
 	personal := append(setupFile(t, pi), []byte("// personal change\n")...)
 	if err := os.WriteFile(pi, personal, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for _, command := range []string{"update", "uninstall"} {
-		stdin(t, "y\ny\ny\ny\n")
+		stdin(t, selectAllAgents+"y\n")
 		if _, err := output(t, command, "--user"); err == nil || !strings.Contains(err.Error(), ".pi/") {
 			t.Fatalf("%s ignored edited Pi extension: %v", command, err)
 		}

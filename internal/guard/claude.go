@@ -81,7 +81,7 @@ func manageClaude(old, desired, previous []byte, action AgentAction) ([]byte, er
 	}
 	decoder := json.NewDecoder(bytes.NewReader(old))
 	decoder.UseNumber()
-	if !utf8.Valid(old) || !uniqueClaudeKeys(decoder) {
+	if !utf8.Valid(old) || !uniqueJSONKeys(decoder) {
 		return nil, errors.New("cannot merge .claude/settings.json: invalid text or duplicate JSON key")
 	}
 
@@ -211,7 +211,7 @@ func (group claudeGroup) matchesTemplate(raw, template json.RawMessage) bool {
 
 // readClaude has checked the syntax. Check the original tokens too: decoding
 // into maps silently drops duplicate keys, even in unrelated settings.
-func uniqueClaudeKeys(decoder *json.Decoder) bool {
+func uniqueJSONKeys(decoder *json.Decoder) bool {
 	token, err := decoder.Token()
 	if err != nil {
 		return false
@@ -221,14 +221,14 @@ func uniqueClaudeKeys(decoder *json.Decoder) bool {
 		keys := make(map[json.Token]bool)
 		for decoder.More() {
 			key, err := decoder.Token()
-			if err != nil || keys[key] || !uniqueClaudeKeys(decoder) {
+			if err != nil || keys[key] || !uniqueJSONKeys(decoder) {
 				return false
 			}
 			keys[key] = true
 		}
 	case json.Delim('['):
 		for decoder.More() {
-			if !uniqueClaudeKeys(decoder) {
+			if !uniqueJSONKeys(decoder) {
 				return false
 			}
 		}

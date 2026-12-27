@@ -34,6 +34,33 @@ func TestConfigureExtendedRulesPreservesCommentsAndCRLF(t *testing.T) {
 	}
 }
 
+func TestSameKeysRootPatterns(t *testing.T) {
+	const rule = `version = 1
+[[verify.same_keys]]
+name = "messages"
+files = `
+	c, err := Parse(FileName, []byte(rule+`["./en.json", "./pt-BR.json", "fr.json", "locales/*.json"]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := c.Verify.SameKeys[0].FileSet
+	for _, file := range []string{"en.json", "pt-BR.json", "fr.json", "app/fr.json", "locales/es.json"} {
+		if !files.Match(file) {
+			t.Errorf("missed %q", file)
+		}
+	}
+	for _, file := range []string{"app/en.json", "app/i18n/pt-BR.json", "package.json", "app/locales/es.json"} {
+		if files.Match(file) {
+			t.Errorf("unexpected match for %q", file)
+		}
+	}
+	for _, pattern := range []string{"../en.json", "./../en.json", "locales/../en.json", ".//en.json", "./"} {
+		if _, err := Parse(FileName, []byte(rule+`["`+pattern+`"]`)); err == nil {
+			t.Errorf("accepted %q", pattern)
+		}
+	}
+}
+
 func TestConfigureExtendedRulesRejectsConflicts(t *testing.T) {
 	on := true
 	for _, tc := range []struct {

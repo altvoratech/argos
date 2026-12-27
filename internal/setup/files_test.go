@@ -380,6 +380,31 @@ func TestReviewBackupRoundTrip(t *testing.T) {
 	}
 }
 
+func TestSetupBackupDoesNotRestoreIntegrations(t *testing.T) {
+	root, home := t.TempDir(), t.TempDir()
+	p, store := New(root), NewUser(home)
+	put(t, p, "argos.toml", "version=1\n[verify]\n")
+	put(t, p, ".agents/skills/argos/SKILL.md", "new guide")
+	put(t, p, ".claude/settings.json", "{}")
+	if err := p.PlanSetupBackup(store, "review"); err != nil {
+		t.Fatal(err)
+	}
+	for _, plan := range []*Plan{store, p} {
+		if err := plan.Apply(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restore := New(root)
+	paths, err := restore.PlanReviewRestore(NewUser(home), "review")
+	if err != nil || !slices.Equal(paths, []string{"argos.toml", ".agents/skills/argos/SKILL.md"}) {
+		t.Fatalf("unexpected restoration: %v %v", paths, err)
+	}
+	if err := restore.Apply(); err != nil {
+		t.Fatal(err)
+	}
+	checkFile(t, filepath.Join(root, ".claude/settings.json"), "{}")
+}
+
 func TestReviewRejectsEditedOutputAndCorruptBackup(t *testing.T) {
 	root, home := t.TempDir(), t.TempDir()
 	const guide = ".agents/skills/argos/references/documentation.md"

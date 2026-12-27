@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"unicode/utf8"
 
 	"github.com/altvoratech/argos/internal/setup"
 )
@@ -104,7 +106,7 @@ func PlanAgents(plan *setup.Plan, dir string, agents []string, user bool, action
 	for _, agent := range agents {
 		file := ConnectionFile(agent, user)
 		if file == "" {
-			return result, errors.New("choose claude, omp or pi")
+			return result, errors.New("choose claude, omp, pi, antigravity or opencode")
 		}
 		previous := installed[agent]
 		status, next, err := planAgent(plan, dir, agent, file, user, action, previous)
@@ -169,13 +171,13 @@ func planAgent(plan *setup.Plan, dir, agent, file string, user bool, action Agen
 	next := installation{Launcher: command}
 	erase := action == RemoveAgent
 	var write []byte
-	if agent == "claude" {
+	if agent == "claude" || agent == "antigravity" {
 		var prior []byte
 		if previous.Launcher != "" && previous.Launcher != command {
 			prior = []byte(renderHook(agent, previous.Launcher, user))
 		}
-		write, err = manageClaude(old, desired, prior, action)
-		if errors.Is(err, errNoClaudeHooks) {
+		write, err = manageSettings(agent, old, desired, prior, action)
+		if errors.Is(err, errNoClaudeHooks) || errors.Is(err, errNoAntigravityHooks) {
 			return Absent, previous, nil
 		}
 		if err != nil {
@@ -215,4 +217,81 @@ func planAgent(plan *setup.Plan, dir, agent, file string, user bool, action Agen
 		err = plan.Put(file, write)
 	}
 	return Outdated, next, err
+}
+
+var errNoAntigravityHooks = errors.New("no Argos hooks in Antigravity settings")
+
+// AntigravityInstalled is for duplicate detection only. A disabled or
+// modified group still needs manual review before connecting another scope.
+func AntigravityInstalled(data []byte) bool {
+	var groups map[string]json.RawMessage
+	return json.Unmarshal(data, &groups) == nil && groups["argos"] != nil
+}
+
+// Antigravity keeps one named group per integration, not Claude's per-event
+// arrays. Only a complete group from this installation belongs to Argos.
+func manageSettings(agent string, old, desired, previous []byte, action AgentAction) ([]byte, error) {
+	if agent == "claude" {
+		return manageClaude(old, desired, previous, action)
+	}
+	if old == nil {
+		return desired, nil
+	}
+	decode := func(data []byte) map[string]any {
+		decoder := json.NewDecoder(bytes.NewReader(data))
+		decoder.UseNumber()
+		var groups map[string]any
+		if decoder.Decode(&groups) != nil {
+			return nil
+		}
+		return groups
+	}
+	decoder := json.NewDecoder(bytes.NewReader(old))
+	decoder.UseNumber()
+	groups := decode(old)
+	if groups == nil || !utf8.Valid(old) || !json.Valid(old) || !uniqueJSONKeys(decoder) {
+		return nil, errors.New("cannot merge Antigravity hooks: invalid JSON object or duplicate key")
+	}
+	want := decode(desired)["argos"]
+	if want == nil {
+		return nil, errors.New("invalid Antigravity hook template")
+	}
+	for name, group := range groups {
+		if name != "argos" {
+			encoded, err := json.Marshal(group)
+			if err != nil || bytes.Contains(encoded, []byte("--adapter=antigravity")) {
+				return nil, errors.New("possible Argos hook in another Antigravity group; review it manually")
+			}
+		}
+	}
+	current, present := groups["argos"]
+	if !present {
+		if action == UpdateAgent {
+			return nil, errNoAntigravityHooks
+		}
+		if action == RemoveAgent {
+			return nil, nil
+		}
+	} else {
+		same := reflect.DeepEqual(current, want)
+		if !same && (previous == nil || !reflect.DeepEqual(current, decode(previous)["argos"])) {
+			return nil, errors.New("modified or conflicting Argos group in Antigravity hooks; review it manually")
+		}
+		if action == InstallAgent || action == UpdateAgent && same {
+			return nil, nil
+		}
+	}
+	if action == RemoveAgent {
+		delete(groups, "argos")
+	} else {
+		groups["argos"] = want
+	}
+	data, err := json.MarshalIndent(groups, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	if len(data) >= 1<<20 {
+		return nil, setup.ErrTooLarge
+	}
+	return append(data, '\n'), nil
 }

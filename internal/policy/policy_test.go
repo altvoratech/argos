@@ -68,6 +68,29 @@ func TestExplicitScopes(t *testing.T) {
 	}.verify(t, checkout(t), Rules{})
 }
 
+func TestProjectRulesCommands(t *testing.T) {
+	c := checkout(t)
+	must(t, os.Symlink("node_modules/.bin/argos", filepath.Join(c.Cwd, "launcher")))
+	table{
+		"deny self-defense": {
+			"argos project rules --apply", "argos project rules -apply", "argos project rules --apply=1",
+			"argos project rules -apply=True", "argos project rules --apply=false --apply=t",
+			"argos project rules --json=false --apply", "./launcher project rules --apply",
+			"argos --project rules --apply", "./launcher -project=true rules -apply",
+			"npm run argos -- project rules --apply", "npx --yes @altvoratech/argos@latest project rules --apply",
+			"node ./node_modules/@altvoratech/argos/bin/argos.js project rules --apply",
+			`argos project rules "$option"`, `argos project rules --apply="$value"`, `./launcher "$scope" rules --apply`,
+			"argos project rules --app*", "xargs argos project rules", "xargs -I OPT argos project rules OPT",
+		},
+		"allow": {
+			"argos project rules", "argos project rules --json", "./launcher project rules --toml",
+			"argos project rules --apply=false", "argos project rules -apply=0 --json",
+			"argos help project rules", "argos project rules help", "argos project rules --help",
+			"npx @altvoratech/argos project rules -h", "echo argos project rules --apply",
+		},
+	}.verify(t, c, Rules{})
+}
+
 func TestProjectDocumentationCommands(t *testing.T) {
 	table{
 		"allow":             {"argos docs summary", "argos docs decide --help", "argos docs check", "argos skill check"},
@@ -302,6 +325,9 @@ func TestAgentIntegrations(t *testing.T) {
 			"argos uninstall", "argos uninstall --project omp", "argos uninstall pi --user",
 			"argos --project uninstall claude", "argos uninstall --user",
 			"argos connect claude --user", "argos connect --user omp", "argos --user connect pi",
+			"argos connect antigravity", "argos project connect opencode", "argos connect opencode --user",
+			"echo y | argos project connect antigravity", "argos guard --adapter=opencode", "argos guard --adapter=antigravity",
+			"touch .agents/hooks.json", "rm -rf .agents", "mv .opencode/plugins saved", "rm .opencode/plugins/argos.js",
 			"argos connect pi -user=true", `argos connect pi "$scope"`, "xargs argos connect pi",
 			"./launcher uninstall --project", "./launcher --user connect pi",
 			"npm run argos -- connect pi --user", "npm exec -- argos uninstall --user claude",
@@ -311,6 +337,7 @@ func TestAgentIntegrations(t *testing.T) {
 		"ask guard-config": {
 			"echo x > .pi/extensions/argos.ts", "touch extension", "rm .pi/extensions/argos.ts",
 			"mv .pi/extensions saved", "rm -rf .pi",
+			"touch opencode.jsonc", "touch .opencode/opencode.json",
 		},
 		"allow": {
 			"argos connect claude", "argos connect omp", "argos connect pi", "npm run argos -- connect pi",
@@ -318,6 +345,7 @@ func TestAgentIntegrations(t *testing.T) {
 			"argos help update", "argos update --user --help", "argos doctor --user",
 			"argos connect pi --help", "argos setup --user --help", "echo argos uninstall --user",
 			"touch .pi/extensions/other.ts", "cat .pi/extensions/argos.ts",
+			"cat .agents/hooks.json", "cat .opencode/plugins/argos.js", "argos connect antigravity --help",
 		},
 	}.verify(t, c, Rules{})
 }

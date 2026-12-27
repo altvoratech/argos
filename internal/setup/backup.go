@@ -17,8 +17,8 @@ type replacement struct {
 	After  [sha256.Size]byte `json:"after"`
 }
 
-// Three agent files, two skills and four references, including base64 overhead.
-const maxBackup = 13 << 20
+// Five agent files, two skills and four references, including base64 overhead.
+const maxBackup = 16 << 20
 
 func (p *Plan) backupFile(file string) (*change, error) {
 	c, err := p.inspect(file, maxBackup)

@@ -3,6 +3,8 @@ package cli
 import (
 	"bufio"
 	"bytes"
+	"context"
+	"crypto/rand"
 	"errors"
 	"flag"
 	"fmt"
@@ -10,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/altvoratech/argos/internal/check"
 	"github.com/altvoratech/argos/internal/config"
@@ -144,6 +147,7 @@ type projectSetup struct {
 	scan       bool
 	enrich     bool
 	docPreview []string
+	suggested  bool
 	agents     []string
 	remove     []string
 	hooks      bool
@@ -180,6 +184,11 @@ func interactive(root, topic string, init, offer bool) error {
 	}
 	language, patterns := sources(root)
 	fmt.Printf("\nArgos — Project setup\nProject: %s\nLanguage: %s\nEnter keeps the default. Type q to cancel.\n", check.Clean(root), language)
+	if topic == "" {
+		if err := s.suggestChecks(p); err != nil {
+			return endPrompt(err)
+		}
+	}
 	if topic == "" || topic == "skills" {
 		fmt.Println("\nSkills — optional, no agent is connected automatically.")
 		s.configureSkills(p, patterns)
@@ -197,7 +206,7 @@ func interactive(root, topic string, init, offer bool) error {
 		}
 	}
 	if p.err == nil && (topic == "" || topic == "agents") {
-		fmt.Println("\nAgents — only this project. These hooks check actions before they run.")
+		fmt.Println("\nAgents — only this project. Choose which agents to connect. Enter skips an agent.")
 		for _, agent := range agentChoices {
 			if userHook(agent.id) {
 				fmt.Printf("%s: user hook already detected. Skipping project installation.\n", agent.name)
@@ -210,7 +219,7 @@ func interactive(root, topic string, init, offer bool) error {
 				continue
 			}
 			if doctorHook(agent.id, filepath.Join(root, guard.ConnectionFile(agent.id, false))) {
-				fmt.Printf("%s: already connected. To refresh: argos project update --hooks\n", agent.name)
+				fmt.Printf("%s: Argos hook detected. To review or refresh: argos project update --hooks\n", agent.name)
 				continue
 			}
 			if p.yes("Connect "+agent.name+" ("+agentStatus(agent.id)+")?", false) {
@@ -236,8 +245,32 @@ func interactive(root, topic string, init, offer bool) error {
 	return s.apply(p)
 }
 
+// The wizard has dedicated skill and Souei choices. Offer only checks not
+// covered by those sections, using the same selection as project update.
+func (s *projectSetup) suggestChecks(p *prompts) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	report, err := collectRules(ctx, s.root, s.config, s.before, s.before != nil)
+	if err != nil {
+		return err
+	}
+	rules := slices.DeleteFunc(report.Suggestions, func(r ruleSuggestion) bool {
+		return r.group() == skillRule || r.group() == analyzerRule
+	})
+	if len(rules) == 0 {
+		return nil
+	}
+	selected, err := chooseRules(p, rules, 0, "skip")
+	if err != nil || len(selected) == 0 {
+		return err
+	}
+	s.opts, s.docPreview, err = selectedRules(p, s.config, rules, 0, selected)
+	s.suggested = true
+	return err
+}
+
 func endPrompt(err error) error {
-	if errors.Is(err, errCancel) {
+	if errors.Is(err, errCancel) || errors.Is(err, guard.ErrCancelled) {
 		fmt.Println("Cancelled. No changes made.")
 		return nil
 	}
@@ -327,6 +360,7 @@ func (s *projectSetup) apply(p *prompts) error {
 			data = []byte(projectTemplate)
 		}
 		opts := s.opts
+		oldGuard := s.config.Guard
 		addVerify := s.before != nil && s.config.Verify == nil && len(s.docPreview) > 0
 		if opts.Changes() {
 			var err error
@@ -352,6 +386,14 @@ func (s *projectSetup) apply(p *prompts) error {
 				preview = append(preview, "  Add [verify] (staged secret detection)")
 			}
 			preview = append(preview, s.docPreview...)
+			if !s.scan && s.before != nil {
+				guide, err := s.plan.ReadLimit(skills.GeneratedPath, 1<<20)
+				if err != nil {
+					return err
+				}
+				s.scan = skills.Scanned(guide) || needsContext(s.config)
+				s.guide = s.guide || guide != nil
+			}
 			if opts.Documentation {
 				preview = append(preview, "  skill/documentation: require argos and argos-reconcile before writes to *.md and *.mdx")
 			}
@@ -370,6 +412,9 @@ func (s *projectSetup) apply(p *prompts) error {
 			}
 			if opts.Enabled != nil {
 				preview = append(preview, fmt.Sprintf("  guard.skills.enabled = %t (all skill rules)", *opts.Enabled))
+				if *opts.Enabled && oldGuard != nil && oldGuard.Skills != nil && !oldGuard.Skills.Enabled {
+					preview = append(preview, reactivatedRules(oldGuard.Skills)...)
+				}
 			}
 			if opts.OnMissing != "" {
 				preview = append(preview, "  guard.skills.on_missing = "+opts.OnMissing+" (all skill rules)")
@@ -423,10 +468,13 @@ func (s *projectSetup) apply(p *prompts) error {
 			}
 			if changed {
 				action := "add project hooks"
-				if agent != "claude" {
+				if agent == "omp" || agent == "pi" || agent == "opencode" {
 					action = "install the Argos approval gate"
 				}
 				preview = append(preview, "Connect "+agent+" in "+file+" ("+action+")")
+				if limit := agentLimit(agent); limit != "" {
+					preview = append(preview, limit)
+				}
 				warnRoot(s.root, s.config, file)
 			}
 		}
@@ -461,8 +509,26 @@ func (s *projectSetup) apply(p *prompts) error {
 		fmt.Println("No changes needed.")
 		return nil
 	}
-	if p != nil && !p.confirm(preview, "Apply these changes?") {
+	var store *setup.Plan
+	var id, file string
+	if s.suggested {
+		id = rand.Text()
+		var err error
+		store, file, err = reviewStorage(s.root, id)
+		if err != nil {
+			return err
+		}
+		preview = append(preview, "Private unencrypted backup of rules and guides only (not integrations): ~/"+file)
+		if err := confirmProject("apply", s.root, preview); err != nil {
+			return endPrompt(err)
+		}
+	} else if p != nil && !p.confirm(preview, "Apply these changes?") {
 		return endPrompt(p.err)
+	}
+	for _, agent := range s.agents {
+		if err := projectAgentCheck(s.root, agent); err != nil {
+			return err
+		}
 	}
 	for _, agent := range s.remove {
 		if !userHook(agent) {
@@ -473,6 +539,15 @@ func (s *projectSetup) apply(p *prompts) error {
 		if err := planScan(s.plan, s.root, s.config, s.enrich); err != nil {
 			return err
 		}
+	}
+	if store != nil {
+		if err := s.plan.PlanSetupBackup(store, file); err != nil {
+			return err
+		}
+		if err := store.Apply(); err != nil {
+			return err
+		}
+		fmt.Println("Undo rules and guides only: argos project restore", id)
 	}
 	if err := s.plan.Apply(); err != nil {
 		return err

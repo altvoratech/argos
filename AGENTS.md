@@ -26,7 +26,7 @@ go build -o "$HOME/.local/bin/argos" ./cmd/argos
 
 - O Argos observa e pode recusar: um commit, um push ou a ação de um agente que o usuário ligou. Agir (congelar, encerrar, reiniciar) exige autorização explícita na configuração; veja o [roteiro](docs/roadmap.md).
 - Falha de medição é `unknown`, nunca `ok` nem zero.
-- `verify` lê do Git, nunca do disco, e bloqueia quando não consegue ler. Não edita, move nem adiciona arquivos.
+- As regras nativas de `verify` sobre o conteúdo do repositório leem do Git e bloqueiam se a leitura falhar. Não editam, movem nem adicionam arquivos. Já `[[verify.command]]` executa `sh` na raiz do projeto com as permissões do usuário. Revise os comandos e scripts: eles podem alterar arquivos e o stage.
 - Nenhum sensor escreve no alvo. Consultas rodam em transação somente leitura.
 - Mensagens não levam endereços, senhas nem linhas de comando.
 - Permissão é só do usuário: nenhum comando que libera algo roda dentro de um agente, e o que `guard` não consegue verificar pergunta ou recusa.

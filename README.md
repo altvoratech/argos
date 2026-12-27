@@ -36,7 +36,7 @@ $ argos verify
     changed without theme.generated.css. Run: npm run tokens
 ```
 
-**Connected agents:** Argos lets routine edits through, refuses reads of secrets and asks you before destructive actions. If you say “do not change anything”, it refuses edits until your next message.
+**Connected agents:** Argos lets routine edits through, refuses reads of secrets and asks you before destructive actions. Use `argos project readonly on` to block changes across sessions, even when the agent does not send user prompts.
 
 ```text
 Argos #1 · main agent · write
@@ -50,7 +50,9 @@ Allow this action?
 
 Here `[global]` means the hook installed for your account enforced a **project** rule. A hook installed only in this checkout shows `[project]`. See [identifying the active hook](docs/usage.md#identifying-the-active-hook) to update older hooks or resolve duplicates.
 
-A one-time approval never covers the next action. [OMP session approval](docs/usage.md#approval-in-oh-my-pi) covers only the displayed creation rule and directory. Argos is not a sandbox: it does not see commands run outside connected agents or Git hooks. `verify` never stages or edits your files.
+A one-time approval never covers the next action. [OMP session approval](docs/usage.md#approval-in-oh-my-pi) covers only the displayed creation rule and directory. Argos is not a sandbox: it does not see commands run outside connected agents or Git hooks.
+
+The built-in `verify` checks never edit or stage files. Review `[[verify.command]]` entries and the scripts they call before running `verify` or enabling Git hooks. They run from the project root with your permissions and can change files or the Git index.
 
 ## Installation
 
@@ -61,7 +63,7 @@ npm install --global @altvoratech/argos
 argos doctor --user
 ```
 
-To protect several projects, run `argos setup --user` yourself. Select Claude Code, Oh My Pi or Pi, review the files and confirm. Enter skips each choice. Restart the selected agents. To limit a connection to one checkout instead, use `argos setup agents` there.
+To protect several projects, run `argos user setup` yourself. Select Claude Code, Oh My Pi, Pi, Antigravity CLI or OpenCode v2, review the files and confirm. Enter skips each choice. Restart the selected agents. To limit a connection to one checkout, use `argos project setup agents` there. Check the [coverage and limits](docs/usage.md#antigravity-cli-and-opencode-v2) before relying on subagent checks.
 
 For a team or CI, you can pin Argos as a **development dependency** instead. Commit `package.json` and `package-lock.json` so everyone uses the same version. No global Argos or Go installation is needed.
 

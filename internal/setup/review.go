@@ -35,14 +35,7 @@ func (e reviewEntry) valid() bool {
 		return false
 	}
 	if e.After != nil {
-		// Only configuration and the six generated documents can be written.
-		const refs = ".agents/skills/argos/references/"
-		switch e.Path {
-		case config.FileName, ".agents/skills/argos/SKILL.md", ".agents/skills/argos-reconcile/SKILL.md",
-			refs + "project-map.md", refs + "documentation.md", refs + "decisions.md", refs + "recent-changes.md":
-			return len(e.After) == sha256.Size
-		}
-		return false
+		return reviewDocument(e.Path) && len(e.After) == sha256.Size
 	}
 	// Other skill assets are archive-only: restore never replaces or deletes
 	// one. Reject unsafe components before inspecting even a missing path.
@@ -72,6 +65,28 @@ func reviewChecksum(root, file string, data []byte) string {
 	fmt.Fprintf(h, "%s\x00%s\x00", root, file)
 	h.Write(data)
 	return fmt.Sprintf("%x", h.Sum(nil))
+}
+
+func reviewDocument(name string) bool {
+	const refs = ".agents/skills/argos/references/"
+	switch name {
+	case config.FileName, ".agents/skills/argos/SKILL.md", ".agents/skills/argos-reconcile/SKILL.md",
+		refs + "project-map.md", refs + "documentation.md", refs + "decisions.md", refs + "recent-changes.md":
+		return true
+	}
+	return false
+}
+
+// PlanSetupBackup excludes integrations: project restore may never install or
+// remove a Git hook, agent connection or workflow.
+func (p *Plan) PlanSetupBackup(store *Plan, file string) error {
+	settings := Plan{root: p.root, mask: p.mask}
+	for _, f := range p.files {
+		if reviewDocument(f.rel) {
+			settings.files = append(settings.files, f)
+		}
+	}
+	return settings.PlanReviewBackup(store, file)
 }
 
 // PlanReviewBackup creates a new private snapshot, never a rolling backup.

@@ -61,7 +61,14 @@ func TestInitSeparatesProjectAndMonitoring(t *testing.T) {
 			t.Fatalf("%s: %q %v", tc.file, out, err)
 		}
 		// Enable all example options, leaving prose comments alone.
-		lines := strings.Split(string(setupFile(t, tc.file)), "\n")
+		source := string(setupFile(t, tc.file))
+		if tc.file == config.FileName {
+			if strings.Contains(source, "#") || strings.Contains(source, "[guard") {
+				t.Fatalf("init included example rules: %s", source)
+			}
+			source = docsRun(t, "help", "config")
+		}
+		lines := strings.Split(source, "\n")
 		for i, line := range lines {
 			if option, ok := strings.CutPrefix(line, "# "); ok && (strings.HasPrefix(option, "[") || strings.Contains(option, " = ")) {
 				lines[i] = option

@@ -400,6 +400,9 @@ func doctorAgents(root string, c *config.Config, userStatus, projectStatus map[s
 			}
 		}
 		fmt.Printf("optional %s: %s; %s\n", agent, install, detail)
+		if limit := agentLimit(agent); limit != "" {
+			fmt.Println("  " + limit + " File detection does not verify runtime activation.")
+		}
 		if len(hooks) == 2 {
 			fmt.Printf("Warning: both project and user hooks for %s may cause duplicate prompts. Run argos project setup agents to review removing the project hook. The global hook reads project rules.\n", agent)
 		}
@@ -420,8 +423,16 @@ func doctorHook(agent, path string) bool {
 	if err != nil {
 		return false
 	}
-	if agent == "omp" || agent == "pi" {
+	switch agent {
+	case "antigravity":
+		return guard.AntigravityInstalled(data)
+	case "opencode":
+		header, _, _ := bytes.Cut(data, []byte("\n"))
+		return bytes.Equal(bytes.TrimSuffix(header, []byte("\r")), []byte("// Created by: argos connect opencode"))
+	case "omp", "pi":
 		return bytes.Contains(data, []byte("// Created by: argos connect "+agent)) && bytes.Contains(data, []byte(`"tool_call"`))
+	case "claude":
+		return guard.HasClaudeHook(data)
 	}
-	return guard.HasClaudeHook(data)
+	return false
 }

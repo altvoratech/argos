@@ -26,7 +26,7 @@ type sessionLog struct {
 }
 
 func openLog(e Event) sessionLog {
-	if e.Adapter != "omp" || !e.Audit || !filepath.IsAbs(e.Cwd) || e.Name == "Stop" {
+	if !e.Audit || e.Adapter != "omp" && !e.isolated() || !filepath.IsAbs(e.Cwd) || e.Name == "Stop" {
 		return sessionLog{}
 	}
 	root, err := policy.GitRoot(e.Cwd)
@@ -51,6 +51,8 @@ type logEntry struct {
 	Time     time.Time `json:"time"`
 	Event    string    `json:"event"`
 	Tool     string    `json:"tool,omitempty"`
+	Actor    string    `json:"actor,omitempty"`
+	Scope    string    `json:"scope,omitempty"`
 	Call     string    `json:"call,omitempty"`
 	Decision string    `json:"decision,omitempty"`
 	Rules    []string  `json:"rules,omitempty"`
@@ -59,6 +61,14 @@ type logEntry struct {
 
 func (l sessionLog) record(e Event, answer *Answer, failure error) {
 	entry := logEntry{Time: time.Now().UTC()}
+	if e.isolated() {
+		entry.Actor = e.actor()
+		entry.Scope = e.Scope
+		if e.CallID != "" {
+			// Match before/after notifications without storing a provider ID.
+			e.CallID = digest([]byte(entry.Actor + "\x00" + e.CallID))[:24]
+		}
+	}
 	var data []byte
 	add := func() {
 		line, _ := json.Marshal(entry)
@@ -76,7 +86,12 @@ func (l sessionLog) record(e Event, answer *Answer, failure error) {
 	case "UserPromptSubmit":
 		entry.Event = "prompt"
 	case "PreToolUse":
-		entry.Event, entry.Call = "tool_call", rand.Text()
+		entry.Event = "tool_call"
+		if e.isolated() && e.CallID != "" {
+			entry.Call = e.CallID
+		} else {
+			entry.Call = rand.Text()
+		}
 		if identifier.MatchString(e.Tool) {
 			entry.Tool = e.Tool
 		}
@@ -84,12 +99,16 @@ func (l sessionLog) record(e Event, answer *Answer, failure error) {
 		entry.Event, entry.Rules, entry.Decision = "policy", l.rules, "allow"
 		if failure != nil {
 			entry.Decision = "ask"
-		} else if answer.Specific == nil {
-			answer.Specific = &Specific{Event: e.Name}
-		} else {
+			if e.isolated() {
+				entry.Decision = "deny"
+			}
+		} else if answer.Specific != nil {
 			entry.Decision = answer.Specific.Decision
 		}
-		if answer.Specific != nil {
+		if !e.isolated() {
+			if answer.Specific == nil {
+				answer.Specific = &Specific{Event: e.Name}
+			}
 			answer.Specific.LogCall = entry.Call
 		}
 	case "ArgosApproval", "PostToolUse":
@@ -112,7 +131,7 @@ func (l sessionLog) record(e Event, answer *Answer, failure error) {
 		return
 	}
 	add()
-	if !identifier.MatchString(e.Session) || e.Session[0] == '.' || appendLog(l.root, e.Session, data) != nil {
+	if !identifier.MatchString(e.Session) || e.Session[0] == '.' || appendLog(l.root, e.Adapter, e.Session, data) != nil {
 		if answer.Specific == nil {
 			answer.Specific = &Specific{Event: e.Name}
 		}
@@ -122,13 +141,13 @@ func (l sessionLog) record(e Event, answer *Answer, failure error) {
 
 // Walk relative to open directories. A checkout may contain symlinks, hard
 // links or FIFOs. Do not follow them, block on them or change their modes.
-func appendLog(root, session string, data []byte) error {
+func appendLog(root, adapter, session string, data []byte) error {
 	dir, err := unix.Open(root, unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_RDONLY, 0)
 	if err != nil {
 		return err
 	}
 	defer func() { unix.Close(dir) }()
-	for _, part := range []string{".argos", "logs", "omp"} {
+	for _, part := range []string{".argos", "logs", adapter} {
 		if err := unix.Mkdirat(dir, part, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 			return err
 		}

@@ -100,6 +100,32 @@ try {
   run(0, "connect", "claude");
   run(0, "connect", "omp");
   run(0, "connect", "pi");
+  for (const agent of ["antigravity", "opencode"]) {
+    execFileSync(command, ["connect", agent], { cwd: app, env, input: "y\n" });
+  }
+  const agyCommand = (file) => JSON.parse(readFileSync(file)).argos.PreToolUse[0].hooks[0].command;
+  const agy = (name, args) => JSON.parse(execFileSync("/bin/sh", ["-c", agyCommand(join(app, ".agents/hooks.json"))], {
+    cwd: tmp, env, input: JSON.stringify({ hookEventName: "PreToolUse", cwd: app, conversationId: "worker",
+      rootConversationId: "main", toolCall: { id: "call", name, args } }),
+  }));
+  assert.match(agy("read_file", { Path: ".env" }).reason, /^Argos \[project\] \(secret\)/);
+  assert.equal(agy("read_file", { Path: "package.json" }).decision, "allow");
+  assert.equal(agy("invoke_subagent", {}).decision, "force_ask");
+  const pluginTest = `
+    import assert from "node:assert/strict";
+    const plugin = (await import(process.argv[1])).default;
+    const hooks = {};
+    const hook = (name, fn) => { hooks[name] = fn; };
+    await plugin.setup({ location: { directory: process.cwd() }, tool: { hook }, session: { hook } });
+    const before = hooks["execute.before"];
+    const event = { agent: "build", sessionID: "child", messageID: "msg", id: "call", codemode: false };
+    await before({ ...event, tool: "read", input: { path: "package.json" } });
+    await assert.rejects(before({ ...event, tool: "read", input: { path: ".env" } }),
+      error => error.message.startsWith("Argos [project] (secret)"));
+    await assert.rejects(before({ ...event, tool: "custom", input: {} }), /No one-time human approval received/);`;
+  execFileSync(process.execPath, ["--input-type=module", "-e", pluginTest, pathToFileURL(join(app, ".opencode/plugins/argos.js")).href],
+    { cwd: app, env, stdio: "inherit" });
+  console.log("Antigravity and OpenCode project gates enforced local decisions");
   const event = { hook_event_name: "PreToolUse", session_id: "smoke", cwd: deep, tool_name: "Read", tool_input: { file_path: ".env" } };
   const hook = JSON.parse(readFileSync(join(app, ".claude/settings.json"))).hooks.PreToolUse[0].hooks[0];
   const guard = hook.command.replace("${CLAUDE_PROJECT_DIR}", app);
@@ -172,17 +198,21 @@ try {
   const global = join(prefix, "bin/argos");
   assert.equal(execFileSync(global, ["--version"], { cwd: tmp, env }).toString().trim(), expected);
   const inHome = (args, input = "") => execFileSync(global, args, { cwd: tmp, env, input, encoding: "utf8" });
-  const userFiles = [".claude/settings.json", ".omp/agent/extensions/argos.ts", ".pi/agent/extensions/argos.ts"];
+  const userFiles = [".claude/settings.json", ".omp/agent/extensions/argos.ts", ".pi/agent/extensions/argos.ts",
+    "config/opencode/plugins/argos.js", ".gemini/config/hooks.json"];
+  const selectAll = "y\n".repeat(userFiles.length);
   const noneInstalled = () => {
     for (const file of userFiles) assert.ok(!existsSync(join(tmp, file)), `unexpected user integration: ${file}`);
   };
   noneInstalled();
-  assert.match(inHome(["setup", "--user"], "y\ny\ny\n\n"), /No changes made/);
+  assert.match(inHome(["setup", "--user"], selectAll + "\n"), /No changes made/);
   noneInstalled();
-  assert.match(inHome(["setup", "--user"], "y\ny\ny\ny\n"), /Saved agent settings/);
-  assert.match(inHome(["connect", "claude", "--user"]), /No changes needed/);
+  assert.match(inHome(["setup", "--user"], selectAll + "y\n"), /Saved agent settings/);
+  for (const agent of ["claude", "antigravity", "opencode"]) {
+    assert.match(inHome(["connect", agent, "--user"]), /No changes (?:needed|made)/);
+  }
   const userReport = inHome(["doctor", "--user"]);
-  for (const agent of ["claude", "omp", "pi"]) assert.match(userReport, new RegExp(`${agent}: .*Argos hook: user`));
+  for (const agent of ["claude", "omp", "pi", "antigravity", "opencode"]) assert.match(userReport, new RegExp(`${agent}: .*Argos hook: user`));
   const user = JSON.parse(readFileSync(join(tmp, ".claude/settings.json"))).hooks.PreToolUse[0].hooks[0];
   const globalDecision = (payload) => JSON.parse(execFileSync(user.command, user.args, {
     cwd: deep, env, input: JSON.stringify(payload),
@@ -210,10 +240,11 @@ try {
   const relocated = join(tmp, "new argos");
   copyFileSync(user.command, relocated);
   const movedReport = execFileSync(relocated, ["doctor", "--user"], { cwd: tmp, env, encoding: "utf8" });
-  assert.equal(movedReport.match(/Update available/g)?.length, 3);
+  assert.equal(movedReport.match(/Update available/g)?.length, userFiles.length);
   execFileSync(relocated, ["update", "--user", "--backup"], { cwd: tmp, env, input: "y\n" });
   const relocatedPath = JSON.parse(readFileSync(join(tmp, userFiles[0]))).hooks.PreToolUse[0].hooks[0].command;
-  for (const file of userFiles.slice(1)) assert.ok(readFileSync(join(tmp, file), "utf8").includes(pathToFileURL(relocatedPath).href));
+  for (const file of userFiles.slice(1, -1)) assert.ok(readFileSync(join(tmp, file), "utf8").includes(pathToFileURL(relocatedPath).href));
+  assert.ok(agyCommand(join(tmp, userFiles.at(-1))).includes(relocatedPath));
   assert.notEqual(relocatedPath, user.command);
   assert.match(run(3, "update", "--user", "--rollback").stderr, /project dependency/);
   assert.match(inHome(["update", "--user", "--rollback"], "y\n"), /Restored the previous version/);
@@ -222,7 +253,7 @@ try {
   assert.match(inHome(["update", "--user"], "y\n"), /Updated agent settings/);
   assert.match(inHome(["update", "--user"]), /No changes needed/);
   assert.equal(JSON.parse(readFileSync(join(tmp, userFiles[0]))).hooks.PreToolUse[0].hooks[0].command, user.command);
-  assert.match(inHome(["uninstall", "--user"], "y\ny\ny\ny\n"), /Saved agent settings/);
+  assert.match(inHome(["uninstall", "--user"], selectAll + "y\n"), /Saved agent settings/);
   noneInstalled();
   assert.ok(existsSync(join(app, ".omp/extensions/argos.ts")), "user cleanup removed a project extension");
   inHome(["connect", "claude", "--user"], "y\n");

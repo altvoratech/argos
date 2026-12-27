@@ -245,7 +245,10 @@ func (v *Verify) complete(fail func(string, ...any)) {
 		if len(r.Files) == 0 {
 			fail("%s: set files, such as [\"messages/*.json\"]", at)
 		}
-		r.FileSet = globs(at, "files", r.Files)
+		var err error
+		if r.FileSet, err = glob.CompileWithRoot(r.Files); err != nil {
+			fail("%s: files: %v", at, err)
+		}
 	}
 	for i := range v.Target {
 		r := &v.Target[i]

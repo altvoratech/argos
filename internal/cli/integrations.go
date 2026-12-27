@@ -16,9 +16,29 @@ import (
 
 var agentChoices = []struct{ id, name string }{
 	{"claude", "Claude Code"}, {"omp", "Oh My Pi"}, {"pi", "Pi"},
+	{"antigravity", "Antigravity CLI (agy)"}, {"opencode", "OpenCode v2"},
+}
+
+const (
+	agentNames       = "claude|omp|pi|antigravity|opencode"
+	antigravityLimit = "Antigravity CLI (agy 1.6.4): runtime hook failures can fail open and let actions run."
+	openCodeLimit    = "OpenCode v2 only (2.4.6): checks require the plugin to load and receive the tool event."
+)
+
+func agentLimit(agent string) string {
+	switch agent {
+	case "antigravity":
+		return antigravityLimit
+	case "opencode":
+		return openCodeLimit
+	}
+	return ""
 }
 
 func agentStatus(agent string) string {
+	if agent == "antigravity" {
+		agent = "agy"
+	}
 	if _, err := exec.LookPath(agent); err == nil {
 		return "on PATH"
 	}
@@ -56,7 +76,7 @@ func runUninstall(flags *flag.FlagSet, args []string) error {
 		return err
 	}
 	if *user == *project || len(names) > 1 {
-		return errors.New("choose one scope: argos uninstall --user|--project [claude|omp|pi]")
+		return errors.New("choose one scope: argos uninstall --user|--project [" + agentNames + "]")
 	}
 	return manageAgents(*user, true, names)
 }
@@ -73,7 +93,7 @@ func userRoot() (string, error) {
 // current checkout is inspected only for overlapping agent connections.
 func manageAgents(user, remove bool, names []string) error {
 	if len(names) > 0 && guard.ConnectionFile(names[0], user) == "" {
-		return errors.New("choose claude, omp or pi")
+		return errors.New("choose an agent: " + agentNames)
 	}
 	var root string
 	var plan *setup.Plan
@@ -112,7 +132,7 @@ func manageAgents(user, remove bool, names []string) error {
 					if user {
 						refresh = "argos user update"
 					}
-					fmt.Printf("%s: already connected. To refresh: %s\n", a.name, refresh)
+					fmt.Printf("%s: Argos hook detected. To review or refresh: %s\n", a.name, refresh)
 					continue
 				}
 				status += ", Argos hook detected"
@@ -129,27 +149,55 @@ func manageAgents(user, remove bool, names []string) error {
 		fmt.Println("No agents selected. No changes made.")
 		return nil
 	}
-	if user && !remove {
-		project := doctorRoot("")
-		for _, agent := range names {
-			if userHook(agent) {
-				fmt.Println("Already connected. To refresh: argos user update. No changes needed.")
+	var checkScope func() error
+	if !remove {
+		// For Antigravity and OpenCode, a marker alone isn't proof of
+		// ownership. Have PlanAgents validate the installed group or plugin.
+		if user && len(names) == 1 && names[0] != "antigravity" && names[0] != "opencode" && userHook(names[0]) {
+			fmt.Println("Argos hook detected. To review or refresh: argos user update. No changes made.")
+			return nil
+		}
+		// The opposite scope isn't in this plan. Check again after the preview
+		// in case another terminal installed a hook while waiting for consent.
+		checkScope = func() error {
+			if !user {
+				for _, agent := range names {
+					if err := projectAgentCheck(root, agent); err != nil {
+						return err
+					}
+				}
 				return nil
 			}
-			if !isHome(project) && doctorHook(agent, filepath.Join(project, guard.ConnectionFile(agent, false))) {
-				return fmt.Errorf("%s already has a project hook here. To switch scopes, review argos uninstall --project %s first", agent, agent)
+			project := doctorRoot("")
+			if !isHome(project) {
+				for _, agent := range names {
+					if doctorHook(agent, filepath.Join(project, guard.ConnectionFile(agent, false))) {
+						return fmt.Errorf("%s already has a project hook here. To switch scopes, review argos uninstall --project %s first", agent, agent)
+					}
+				}
 			}
+			return nil
+		}
+		if err := checkScope(); err != nil {
+			return err
 		}
 	}
 	changes, err := guard.PlanAgents(plan, root, names, user, action)
 	if err != nil {
 		return err
 	}
+	if !remove {
+		for _, agent := range names {
+			if limit := agentLimit(agent); limit != "" && changes.Status[agent] == guard.Outdated {
+				changes.Preview = append(changes.Preview, limit)
+			}
+		}
+	}
 	question := "Apply to this project only?"
 	if user {
 		question = "Apply to ALL projects for this user?"
 	}
-	return confirmAgents(p, changes.Preview, question, "Saved agent settings. Restart the selected agents to apply the changes.", plan)
+	return confirmAgents(p, changes.Preview, question, "Saved agent settings. Restart the selected agents to apply the changes.", checkScope, plan)
 }
 
 func (p *prompts) confirm(preview []string, question string) bool {
@@ -166,13 +214,18 @@ func (p *prompts) confirm(preview []string, question string) bool {
 	return true
 }
 
-func confirmAgents(p *prompts, preview []string, question, success string, plans ...*setup.Plan) error {
+func confirmAgents(p *prompts, preview []string, question, success string, checkScope func() error, plans ...*setup.Plan) error {
 	if len(preview) == 0 {
 		fmt.Println("No changes needed.")
 		return nil
 	}
 	if !p.confirm(preview, question) {
 		return endPrompt(p.err)
+	}
+	if checkScope != nil {
+		if err := checkScope(); err != nil {
+			return err
+		}
 	}
 	return applyPlans(success, plans...)
 }

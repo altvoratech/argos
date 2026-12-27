@@ -213,6 +213,9 @@ func (i *inspection) target(path string, deleting bool) (root string, outside bo
 	if i.own(path, deleting) {
 		return "", false, nil
 	}
+	if !i.ReadOnly && i.rules.ReadOnly != nil && i.rules.ReadOnly(path) {
+		i.add(Deny, "read-only", "The target project is read-only.", path, path)
+	}
 	root, err = GitRoot(path)
 	outside = !inside(path, i.project) && !scratch(path, root)
 	if outside {
@@ -273,7 +276,13 @@ func (i *inspection) guards(path, root string) {
 	}
 	rel = filepath.ToSlash(rel)
 	first, _, _ := strings.Cut(rel, "/")
+	switch rel {
+	case ".agents", ".agents/hooks.json", ".opencode", ".opencode/plugins", ".opencode/plugins/argos.js":
+		i.add(Deny, "self-defense", "Only the user changes agent protection hooks.", path, path)
+		return
+	}
 	if rel == "argos.toml" || first == ".husky" || first == ".githooks" || strings.HasPrefix(rel, ".omp/extensions/argos") ||
+		rel == "opencode.json" || rel == "opencode.jsonc" || rel == ".opencode/opencode.json" || rel == ".opencode/opencode.jsonc" ||
 		rel == ".github/workflows" || strings.HasPrefix(rel, ".github/workflows/") ||
 		rel == ".claude/settings.json" || rel == ".claude/settings.local.json" ||
 		rel == ".pi" || rel == ".pi/extensions" || rel == ".pi/extensions/argos.ts" {

@@ -22,8 +22,8 @@ type Call struct {
 	Cwd  string
 	// Command is Bash, and Code is a program for an interpreter.
 	Command, Code string
-	// Reads and Writes are the files of tools that name them.
-	Reads, Writes []string
+	// Explicit file targets, including deletions and move sources in patches.
+	Reads, Writes, Deletes []string
 	// ReadOnly is set while the user asked for no changes. What changes something is denied, and
 	// what may change something asks.
 	ReadOnly bool
@@ -53,6 +53,8 @@ type Rules struct {
 	Project func(root string) (*Project, error)
 	// Own has the files that keep the guard working. Agents cannot touch them.
 	Own []string
+	// ReadOnly also covers explicit targets outside the starting checkout.
+	ReadOnly func(path string) bool
 }
 
 // Outcome is what happens to a call.
@@ -134,6 +136,11 @@ func (i *inspection) inspect() error {
 	for _, path := range i.Reads {
 		i.named(i.Cwd, selector.ReplaceAllString(path, ""), "read")
 	}
+	for _, path := range i.Deletes {
+		if err := i.remove(i.Cwd, path, true); err != nil {
+			return err
+		}
+	}
 	for _, path := range i.Writes {
 		if err := i.write(i.Cwd, path); err != nil {
 			return err
@@ -153,7 +160,7 @@ func (i *inspection) inspect() error {
 		i.external(i.Tool)
 		return nil
 	}
-	if len(i.Writes) == 0 && i.Command == "" && i.Code == "" && !slices.Contains(readers, i.Tool) {
+	if len(i.Writes) == 0 && len(i.Deletes) == 0 && i.Command == "" && i.Code == "" && !slices.Contains(readers, i.Tool) {
 		i.maybeReadOnly("Argos does not know whether this tool changes something.", i.Tool)
 	}
 	return nil

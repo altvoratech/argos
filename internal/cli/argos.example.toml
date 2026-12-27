@@ -28,7 +28,7 @@ version = 1
 # message = "Reuse a service that exists."
 
 # [guard.log]
-# enabled = true             # OMP only: .argos/logs/omp/<session>.jsonl
+# enabled = true             # OMP, Antigravity or OpenCode: .argos/logs/<agent>/
 
 # [guard.skills]
 # enabled = true

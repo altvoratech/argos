@@ -3,7 +3,6 @@ package cli
 import (
 	"bufio"
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -62,7 +61,7 @@ func runRules(flags *flag.FlagSet, args []string) error {
 		return err
 	}
 	if flags.NArg() != 0 {
-		return errors.New("rules takes no positional arguments. See: argos help rules")
+		return errors.New("rules takes no positional arguments. See: argos help project rules")
 	}
 	modes := 0
 	for _, set := range []bool{*asJSON, *asTOML, *apply} {
@@ -104,10 +103,9 @@ func runRules(flags *flag.FlagSet, args []string) error {
 	case *asJSON:
 		return writeJSON(os.Stdout, report, "  ")
 	case *asTOML:
-		printRulesTOML(report)
-		return nil
+		return printRulesTOML(report)
 	case *apply:
-		return applyRuleSuggestions(plan, root, c, base, hasConfig, report)
+		return applyRuleSuggestions(plan, root, c, base, report)
 	default:
 		printRules(report)
 		return nil
@@ -152,7 +150,7 @@ func collectRulesFrom(root string, c *config.Config, raw []byte, hasConfig bool,
 			ID:      "verify.root",
 			Kind:    "verify",
 			Summary: fmt.Sprintf("root = [%s]", quoteList(roots)),
-			Reason:  "restrict new top-level entries to tracked project files",
+			Reason:  rootReason(roots),
 			TOML:    fmt.Sprintf("[verify]\nroot = [%s]", quoteList(roots)),
 			apply:   func(o *config.SetupOptions) { o.Root = roots },
 		})
@@ -186,7 +184,7 @@ func collectRulesFrom(root string, c *config.Config, raw []byte, hasConfig bool,
 				ID:      "verify.structure",
 				Kind:    "verify",
 				Summary: "structure = true",
-				Reason:  "Souei is installed and ready for structural checks",
+				Reason:  "optional: require the installed Souei analyzer for verification",
 				TOML:    "[verify]\nstructure = true",
 				apply:   func(o *config.SetupOptions) { o.Structure = &on },
 			})
@@ -226,7 +224,15 @@ func collectRulesFrom(root string, c *config.Config, raw []byte, hasConfig bool,
 	report.Suggestions = append(report.Suggestions, skillSuggestions...)
 	report.UnconfiguredSkills = unconfigured
 	report.Skipped = append(report.Skipped, skillNotes...)
+	slices.SortStableFunc(report.Suggestions, func(a, b ruleSuggestion) int { return a.group() - b.group() })
 	return report, nil
+}
+
+func rootReason(roots []string) string {
+	if slices.ContainsFunc(roots, func(name string) bool { return strings.HasSuffix(name, "/") }) {
+		return "restrict new top-level files and directories"
+	}
+	return "restrict new top-level files; directories remain unrestricted"
 }
 
 func hasMarkdown(paths []string, untracked map[string]bool) bool {
@@ -234,7 +240,7 @@ func hasMarkdown(paths []string, untracked map[string]bool) bool {
 		if untracked[p] {
 			continue
 		}
-		ext := strings.ToLower(path.Ext(p))
+		ext := path.Ext(p)
 		if ext == ".md" || ext == ".mdx" {
 			return true
 		}
@@ -323,12 +329,15 @@ func suggestLocaleRules(root string, isGit bool, paths []string, untracked map[s
 			notes = append(notes, fmt.Sprintf("Skipped verify.same_keys/%s: candidate files are not all bounded regular JSON objects.", localeRuleName(dir, usedNames)))
 			continue
 		}
-		// glob.Compile prepends "**/" to slashless patterns, so root-level
-		// locales must list explicit filenames instead of "*.json".
+		// A slashless literal also matches nested files. Preserve case on disk:
+		// a lowercase wildcard cannot cover a mixed-case directory.
 		var files []string
 		if dir == "." {
-			slices.Sort(info.files)
-			files = slices.Clone(info.files)
+			for _, file := range info.files {
+				files = append(files, "./"+file)
+			}
+		} else if slices.ContainsFunc(info.files, func(f string) bool { return path.Ext(f) != ".json" }) {
+			files = info.files
 		} else {
 			files = []string{dir + "/*.json"}
 		}
@@ -664,11 +673,8 @@ func suggestSkillRules(paths []string, untracked map[string]bool, c *config.Conf
 	referenced := map[string]bool{}
 	hasArgosRule, hasDocsRule := false, false
 	for _, r := range existing {
-		if r.Name == "argos" || slices.Contains(r.Skills, "argos") && slices.Contains(r.On, "write") && !markdownOnlyFiles(r.Files) {
+		if slices.Contains(r.Skills, "argos") && slices.Contains(r.On, "write") && !markdownOnlyFiles(r.Files) {
 			hasArgosRule = true
-		}
-		if r.Name == "documentation" {
-			hasDocsRule = true
 		}
 		for _, name := range r.Skills {
 			referenced[name] = true
@@ -693,6 +699,17 @@ func suggestSkillRules(paths []string, untracked map[string]bool, c *config.Conf
 		note = "requires guard.skills.enabled = true"
 	}
 	var out []ruleSuggestion
+	var skipped []string
+	for _, r := range existing {
+		if hasSkill["argos"] && r.Name == "argos" && !hasArgosRule {
+			skipped = append(skipped, "Skipped source requirement: review the custom guard.skills.require/argos rule.")
+			hasArgosRule = true
+		}
+		if hasSkill["argos-reconcile"] && r.Name == "documentation" && !hasDocsRule {
+			skipped = append(skipped, "Skipped documentation requirement: review the custom guard.skills.require/documentation rule.")
+			hasDocsRule = true
+		}
+	}
 	if hasSkill["argos"] && !hasArgosRule {
 		if lang, patterns := sourcesFrom(paths, untracked); lang != "not detected" {
 			rule := config.RequireSkill{Name: "argos", Files: patterns, Skills: []string{"argos"}, On: []string{"write"}}
@@ -721,21 +738,18 @@ func suggestSkillRules(paths []string, untracked map[string]bool, c *config.Conf
 			apply:   func(o *config.SetupOptions) { o.SkillRequires = append(o.SkillRequires, rule) },
 		})
 	}
-	return out, unconfigured, nil
+	return out, unconfigured, skipped
 }
 
 func commandScopeSummary(r config.Command) string {
-	var parts []string
+	events, files := "commit, push, range", "all files"
 	if len(r.On) > 0 {
-		parts = append(parts, "on ["+quoteList(r.On)+"]")
+		events = strings.Join(r.On, ", ")
 	}
 	if len(r.Files) > 0 {
-		parts = append(parts, "files ["+quoteList(r.Files)+"]")
+		files = strings.Join(r.Files, ", ")
 	}
-	if len(parts) == 0 {
-		return ""
-	}
-	return " (" + strings.Join(parts, ", ") + ")"
+	return " (" + events + "; " + files + ")"
 }
 
 func quoteList(items []string) string {
@@ -776,163 +790,216 @@ func formatSkillRuleTOML(r config.RequireSkill) string {
 		strconv.Quote(r.Name), quoteList(r.Files), quoteList(r.Skills), quoteList(r.On))
 }
 
-func printRules(report rulesReport) {
-	printRulesList(report, false)
+const (
+	staticRule = iota
+	skillRule
+	analyzerRule
+	commandRule
+)
+
+func (s ruleSuggestion) group() int {
+	switch {
+	case s.isSkill:
+		return skillRule
+	case s.ID == "verify.structure":
+		return analyzerRule
+	case strings.HasPrefix(s.ID, "verify.command/"):
+		return commandRule
+	default:
+		return staticRule
+	}
 }
 
-func printRulesList(report rulesReport, interactive bool) {
+func showSuggestions(rules []ruleSuggestion, offset int) {
+	last := -1
+	for i, s := range rules {
+		if group := s.group(); group != last {
+			last = group
+			switch group {
+			case staticRule:
+				fmt.Println("\nSuggested Git checks (static)")
+			case skillRule:
+				fmt.Println("\nOptional skill requirements")
+			case analyzerRule:
+				fmt.Println("\nOptional integration — requires Souei during verification")
+			case commandRule:
+				fmt.Println("\nOptional commands — run on working files and may have side effects. Review scripts first.")
+			}
+		}
+		fmt.Printf("  %d. %s  %s\n", offset+i+1, s.ID, check.Clean(s.Summary))
+		fmt.Printf("     %s\n", check.Clean(s.Reason))
+		if s.Note != "" {
+			fmt.Printf("     %s\n", check.Clean(s.Note))
+		}
+	}
+}
+
+func printRules(report rulesReport) {
 	if len(report.Suggestions) == 0 {
 		fmt.Println("No new rule suggestions.")
 	} else {
 		fmt.Printf("Suggested rules for %s (%d):\n", check.Clean(report.Project), len(report.Suggestions))
 		if !report.ConfigExists {
-			fmt.Println("Note: no argos.toml yet; --apply creates one with staged secret detection.")
+			fmt.Println("No argos.toml yet. Applying rules creates one with staged secret detection.")
 		}
-		for i, s := range report.Suggestions {
-			line := fmt.Sprintf("  %d. %s  %s", i+1, s.ID, check.Clean(s.Summary))
-			fmt.Println(line)
-			fmt.Printf("     why: %s\n", check.Clean(s.Reason))
-			if s.Note != "" {
-				fmt.Printf("     note: %s\n", check.Clean(s.Note))
-			}
-		}
-		if !interactive {
-			fmt.Println("Apply interactively: argos project rules --apply")
-			fmt.Println("Print TOML only:     argos project rules --toml")
-			fmt.Println("Print JSON:          argos project rules --json")
-		}
+		showSuggestions(report.Suggestions, 0)
+		fmt.Println("\nApply interactively: argos project rules --apply")
+		fmt.Println("Export proposals:    argos project rules --toml or --json")
 	}
 	if len(report.UnconfiguredSkills) > 0 {
 		fmt.Printf("Unconfigured project skills (define file patterns manually): %s\n", check.Clean(strings.Join(report.UnconfiguredSkills, ", ")))
 	}
 	for _, msg := range report.Skipped {
-		clean := check.Clean(msg)
-		if strings.HasPrefix(clean, "Skipped ") {
-			fmt.Println(clean)
-		} else {
-			fmt.Println("Skipped:", clean)
-		}
+		fmt.Println(check.Clean(msg))
 	}
 }
 
-func printRulesTOML(report rulesReport) {
+// Build a standalone document from suggestions only. Never print existing
+// project settings, and never concatenate repeated [verify] headers.
+func printRulesTOML(report rulesReport) error {
 	if len(report.Suggestions) == 0 {
 		fmt.Println("# No new rule suggestions.")
-		return
+		return nil
 	}
-	fmt.Println("# Review each rule before adding it to argos.toml.")
+	var opts config.SetupOptions
 	for _, s := range report.Suggestions {
-		fmt.Printf("\n# %s\n", check.Clean(s.Reason))
-		if s.Note != "" {
-			fmt.Printf("# note: %s\n", check.Clean(s.Note))
-		}
-		fmt.Println(s.TOML)
+		s.apply(&opts)
 	}
+	data, err := config.Configure([]byte(projectTemplate), opts)
+	if err != nil {
+		return err
+	}
+	fmt.Println("# Suggestions only. Review before merging; commands may have side effects.")
+	if len(opts.SkillRequires) > 0 {
+		fmt.Println("# Skill requirements need guard.skills.enabled = true.")
+	}
+	_, err = os.Stdout.Write(data)
+	return err
 }
 
-func applyRuleSuggestions(plan *setup.Plan, root string, c *config.Config, base []byte, hasConfig bool, report rulesReport) error {
-	if len(report.Suggestions) == 0 {
-		fmt.Println("No new rule suggestions.")
-		return nil
+// Numbers are shared with existing items on the update screen. Bulk selection
+// must never opt into an analyzer, a command, or an agent restriction.
+func chooseRules(p *prompts, rules []ruleSuggestion, offset int, def string) (map[int]bool, error) {
+	showSuggestions(rules, offset)
+	label := "Select numbers (e.g. 1 3"
+	if len(rules) != 0 && rules[0].group() == staticRule {
+		label += ", all = new static Git checks only"
 	}
-	printRulesList(report, true)
-	fmt.Println()
-	p := &prompts{input: bufio.NewScanner(os.Stdin)}
-	choice := p.line(`Select rules (e.g. "1 3" or "all"; Enter or q cancels) [cancel]:`)
+	choice := p.line(label + "; q cancels) [" + def + "]:")
 	if p.err != nil {
-		return endPrompt(p.err)
-	}
-	if choice == "" {
-		fmt.Println("Cancelled. No changes made.")
-		return nil
+		return nil, p.err
 	}
 	selected := make(map[int]bool)
+	if choice == "" {
+		return selected, nil
+	}
 	if strings.EqualFold(choice, "all") {
-		for i := range report.Suggestions {
-			selected[i] = true
+		for i, s := range rules {
+			if s.group() == staticRule {
+				selected[offset+i] = true
+			}
 		}
 	} else {
 		for _, tok := range strings.Fields(strings.ReplaceAll(choice, ",", " ")) {
 			n, err := strconv.Atoi(tok)
-			if err != nil || n < 1 || n > len(report.Suggestions) {
-				return errors.New("invalid selection; nothing changed")
+			if err != nil || n < 1 || n > offset+len(rules) {
+				return nil, errors.New("invalid selection; nothing changed")
 			}
 			selected[n-1] = true
 		}
 	}
+	if len(selected) == 0 {
+		if strings.EqualFold(choice, "all") {
+			fmt.Println("No new static Git checks. Other suggestions require individual selection.")
+			return nil, errCancel
+		}
+		return nil, errors.New("invalid selection; nothing changed")
+	}
+	return selected, nil
+}
+
+func selectedRules(p *prompts, c *config.Config, rules []ruleSuggestion, offset int, selected map[int]bool) (config.SetupOptions, []string, error) {
 	var opts config.SetupOptions
 	var preview []string
-	if hasConfig {
-		preview = append(preview, "Update argos.toml")
-	} else {
-		preview = append(preview, "Create argos.toml (staged secret detection)")
-	}
-	hasSkill, hasVerify := false, false
-	for i, s := range report.Suggestions {
-		if !selected[i] {
+	for i, s := range rules {
+		if !selected[offset+i] {
 			continue
 		}
 		s.apply(&opts)
 		preview = append(preview, "  "+s.ID+": "+check.Clean(s.Summary))
-		if s.isSkill {
-			hasSkill = true
-		}
-		if s.Kind == "verify" {
-			hasVerify = true
-		}
 	}
-	if hasConfig && c.Verify == nil && hasVerify {
-		preview = append(preview, "  Add [verify] (staged secret detection)")
+	if len(opts.Commands) > 0 {
+		preview = append(preview, "  Commands run on working files, not the Git snapshot. They can modify files or contact services.")
 	}
-	skillsEnabled := c.Guard != nil && c.Guard.Skills != nil && c.Guard.Skills.Enabled
-	if hasSkill && !skillsEnabled {
-		mode := "ask"
-		if c.Guard != nil && c.Guard.Skills != nil && c.Guard.Skills.OnMissing != "" {
-			mode = c.Guard.Skills.OnMissing
+	if opts.Structure != nil {
+		preview = append(preview, "  Verification will require the installed Souei analyzer.")
+	}
+	if len(opts.SkillRequires) != 0 {
+		settings := &config.Skills{OnMissing: "ask"}
+		if c.Guard != nil && c.Guard.Skills != nil {
+			settings = c.Guard.Skills
 		}
-		fmt.Println()
-		enable := p.yes(fmt.Sprintf("Enable guard.skills (on_missing = %s) for the selected skill rules?", mode), false)
-		if p.err != nil {
-			return endPrompt(p.err)
-		}
-		if enable {
-			on := true
-			opts.Enabled = &on
-			if c.Guard == nil || c.Guard.Skills == nil || c.Guard.Skills.OnMissing == "" {
-				opts.OnMissing = mode
+		if !settings.Enabled {
+			reactivate := reactivatedRules(settings)
+			for _, line := range reactivate {
+				fmt.Println(line)
 			}
-			preview = append(preview, fmt.Sprintf("  guard.skills.enabled = true (on_missing = %s)", mode))
-		} else {
-			preview = append(preview, "  Note: skill rules will be saved inactive until guard.skills.enabled = true")
+			if p.yes("Enable ALL skill requirements (on_missing = "+settings.OnMissing+")?", false) {
+				on := true
+				opts.Enabled = &on
+				preview = append(preview, "  Enable ALL skill requirements (on_missing = "+settings.OnMissing+")")
+				preview = append(preview, reactivate...)
+			} else {
+				preview = append(preview, "  Skill requirements remain inactive.")
+			}
 		}
+	}
+	return opts, preview, p.err
+}
+
+func reactivatedRules(settings *config.Skills) []string {
+	var lines []string
+	for _, r := range settings.Require {
+		lines = append(lines, fmt.Sprintf("  Reactivate guard.skills.require/%s: %s on %s requires %s", r.Name,
+			strings.Join(r.On, ", "), check.Clean(strings.Join(r.Files, ", ")), strings.Join(r.Skills, ", ")))
+	}
+	return lines
+}
+
+func applyRuleSuggestions(plan *setup.Plan, root string, c *config.Config, base []byte, report rulesReport) error {
+	if len(report.Suggestions) == 0 {
+		fmt.Println("No new rule suggestions.")
+		return nil
+	}
+	fmt.Println("PROJECT —", check.Clean(root))
+	p := &prompts{input: bufio.NewScanner(os.Stdin)}
+	selected, err := chooseRules(p, report.Suggestions, 0, "cancel")
+	if err != nil {
+		return err
+	}
+	if len(selected) == 0 {
+		return errCancel
+	}
+	opts, lines, err := selectedRules(p, c, report.Suggestions, 0, selected)
+	if err != nil {
+		return err
 	}
 	data, err := config.Configure(base, opts)
+	if err != nil {
+		return err
+	}
+	next, err := config.Parse(c.Path, data)
 	if err != nil {
 		return err
 	}
 	if err := plan.Put(config.FileName, data); err != nil {
 		return err
 	}
-	id := rand.Text()
-	store, file, err := reviewStorage(root, id)
-	if err != nil {
-		return err
+	preview := []string{"Update argos.toml"}
+	if !report.ConfigExists {
+		preview[0] = "Create argos.toml (staged secret detection)"
+	} else if c.Verify == nil && next.Verify != nil {
+		preview = append(preview, "  Add [verify] (staged secret detection)")
 	}
-	preview = append(preview, "Keep a private, unencrypted backup outside the project: ~/"+file)
-	if err := confirmProject("apply", root, preview); err != nil {
-		return err
-	}
-	if err := plan.PlanReviewBackup(store, file); err != nil {
-		return err
-	}
-	if err := store.Apply(); err != nil {
-		return err
-	}
-	if err := applyPlans("Rules saved to argos.toml. Review and stage argos.toml before committing.", plan); err != nil {
-		fmt.Println("Backup kept; if partial changes remain, run: argos project restore", id)
-		return err
-	}
-	fmt.Println("Undo this change: argos project restore", id)
-	fmt.Println("Run argos project doctor to verify requirements, or argos project update to refresh guides.")
-	return nil
+	return finishReview(plan, root, next, append(preview, lines...), false)
 }

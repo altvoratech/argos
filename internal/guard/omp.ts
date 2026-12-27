@@ -13,6 +13,7 @@ type Answer = {
 	hookSpecificOutput?: {
 		permissionDecision?: "deny" | "ask";
 		permissionDecisionReason?: string;
+		additionalContext?: string;
 		argosCreate?: { id: string; rule: string; folder: string };
 		argosLogCall?: string;
 		argosLogError?: boolean;
@@ -199,7 +200,7 @@ export default function (pi: ExtensionAPI) {
 		const key = callKey(ctx, event.toolCallId);
 		const answer = await argos(payload);
 		const { permissionDecision: decision, permissionDecisionReason: reason = `${origin}: Refused`,
-			argosCreate, argosLogCall, argosLogError } = answer.hookSpecificOutput ?? {};
+			additionalContext, argosCreate, argosLogCall, argosLogError } = answer.hookSpecificOutput ?? {};
 		if (argosLogError) logWarning(ctx);
 		function allow() {
 			if (argosLogCall) logCalls.set(key, argosLogCall);
@@ -216,9 +217,10 @@ export default function (pi: ExtensionAPI) {
 		}
 		if (!decision) return allow();
 		if (decision !== "ask") return { block: true, reason };
+		const blocked = additionalContext ? `${origin}: ${additionalContext}` : `${reason}\nDo not try another way.`;
 		if (!ctx.hasUI) {
 			await record("no_ui");
-			return { block: true, reason: `${reason}\nThere is nobody to ask. Do not try another way.` };
+			return { block: true, reason: `${blocked}\nThere is nobody to ask.` };
 		}
 
 		// Keep parallel calls from replacing each other's dialogs. Only the
@@ -243,9 +245,9 @@ export default function (pi: ExtensionAPI) {
 			const title = `Argos #${++sequence} · ${who} · ${tool}${label}`;
 			const once = "Yes, only this time";
 			const remember = "Yes, for this session";
-			const limit = scope ? `Session: ${scope.rule} in ${scope.folder}/ only (no subfolders).` : "This action only.";
+			const limit = scope ? `Session: ${scope.rule} in ${scope.folder}/ only (no subfolders).\n` : additionalContext ? "" : "This action only.\n";
 			// Enter, Esc, and an unrecognized answer must never grant access.
-			const choice = await ctx.ui.select(`${title}\n${reason}\n${limit}\nAllow this action?`,
+			const choice = await ctx.ui.select(`${title}\n${reason}\n${limit}Allow this action?`,
 				scope ? ["No", once, remember] : ["No", once]);
 			await record(choice === once ? "approved_once" : grant && choice === remember ? "approved_session"
 				: choice === "No" ? "refused" : "cancelled");
@@ -257,7 +259,7 @@ export default function (pi: ExtensionAPI) {
 				current.add(grant);
 				return allow();
 			}
-			return { block: true, reason: `${reason}\nThe user refused. Do not try another way.` };
+			return { block: true, reason: `${blocked}\nThe user did not approve this action.` };
 		};
 		const result = dialogs.then(prompt);
 		dialogs = result.then(() => {}, () => {});

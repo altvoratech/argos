@@ -11,7 +11,7 @@ const executable = fileURLToPath(new URL("ARGOS_PATH", import.meta.url));
 const hookScope = "ARGOS_SCOPE";
 const origin = `Argos [${hookScope}]`;
 type Verdict = { block: true; reason: string } | undefined;
-type Answer = { permissionDecision: "deny" | "ask"; permissionDecisionReason: string };
+type Answer = { permissionDecision: "deny" | "ask"; permissionDecisionReason: string; additionalContext?: string };
 
 // Only share the same live dispatch across the two loaded extensions.
 const dispatch = Symbol.for("argos.pi.dispatch.v1");
@@ -125,9 +125,10 @@ export default function (pi: ExtensionAPI) {
 		if (!answer) return;
 		const reason = answer.permissionDecisionReason || `${origin}: Refused`;
 		if (answer.permissionDecision !== "ask") return { block: true, reason };
+		const blocked = answer.additionalContext ? `${origin}: ${answer.additionalContext}` : `${reason}\nDo not try another way.`;
 		// RPC has a UI too, but a program answering a dialog is not the user.
 		if (ctx.mode !== "tui" || !ctx.hasUI) {
-			return { block: true, reason: `${reason}\nThere is nobody to ask. Do not try another way.` };
+			return { block: true, reason: `${blocked}\nThere is nobody to ask.` };
 		}
 		const result = dialogs.then(async (): Promise<Verdict> => {
 			if (stale()) return changed;
@@ -136,7 +137,7 @@ export default function (pi: ExtensionAPI) {
 			const choice = await ctx.ui.select(`Argos #${++sequence} · ${tool}\n${reason}\nAllow this action?`,
 				["No", once], { signal: ctx.signal, blockedKind: "permission" });
 			if (stale()) return changed;
-			if (choice !== once) return { block: true, reason: `${reason}\nThe user refused. Do not try another way.` };
+			if (choice !== once) return { block: true, reason: `${blocked}\nThe user did not approve this action.` };
 		});
 		dialogs = result.then(() => {}, () => {});
 		return result;

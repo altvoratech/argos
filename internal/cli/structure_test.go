@@ -71,8 +71,8 @@ func TestVerifyStructure(t *testing.T) {
 	r.write("app/(admin)/page.tsx", "export default function P() { return null }\n")
 	r.expect(r.broken(), "place/routes app/(admin)/page.tsx")
 	reset()
-	// Both agents load direct extensions, not their helpers. Imports are still checked.
-	for _, dir := range []string{".omp/extensions/", ".pi/extensions/"} {
+	// Hosts load direct extensions, not their helpers. Imports are still checked.
+	for _, dir := range []string{".omp/extensions/", ".pi/extensions/", ".opencode/plugins/"} {
 		r.write(dir+"guard.ts", "import { start } from './missing';\nexport default start;\n")
 		r.write(dir+"review.js", "export default function review() {}\n")
 		r.write(dir+"lib/help.ts", "export const help = 1;\n")

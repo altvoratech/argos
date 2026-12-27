@@ -12,9 +12,14 @@ On Linux, this checks formatting, runs `go vet` and runs all tests with the race
 
 | When | What runs |
 |---|---|
-| `git commit` | `.githooks/commit-msg`: the rules of [argos.toml](argos.toml) on the staged changes |
-| `git push`, any branch or tag | `.githooks/pre-push`: the same rules and `scripts/check.sh` on **each** commit that leaves the machine |
+| `git commit` | `.githooks/commit-msg`: staged checks from [argos.toml](argos.toml), then `command/clean-root` on the working tree if those checks pass |
+| `git push`, any branch or tag | `.githooks/pre-push`: verify outgoing commits without `command/clean-root`, then run `scripts/check.sh` on **each** outgoing commit |
 | Every push and pull request | Linux CI: the same again, plus Postgres and the npm packages |
+
+In a disposable checkout, test these rules separately:
+
+- `argos project verify command/clean-root` should pass on a clean checkout and fail with an untracked `session-123.html` at the root, even before `git add`. Ignored files and files in subdirectories do not count. Stage the HTML and `command/clean-root` should pass, but `argos project verify root` should reject the new name.
+- `argos project verify forbid/git-bypass` should reject a newly staged comment containing `--no-verify` in `scripts/check.sh`. Remove the comment and stage the correction before retrying. The rule checks added lines in scripts, hooks, workflows and selected npm files, not commands typed in a terminal.
 
 A new clone needs the hooks turned on:
 
@@ -26,7 +31,7 @@ The push hook tests a copy of each commit, in a temporary folder. The files on t
 
 Keep both Git hooks enabled. CI runs only after the push, so rotate any secret that reached the remote. A push to `main` runs CI, not an npm release. [Publishing](#releasing-to-npm) requires a separate version tag and owner approval.
 
-Run `go test ./internal/cli -run TestInitSeparatesProjectAndMonitoring` to validate both initial configurations and their commented examples. In a temporary project, `argos init` followed by `argos validate` should report secret detection, not a disk. With a temporary `XDG_CONFIG_HOME`, `argos init --user` should create a separate configuration that reports the root disk, not Git checks.
+Run `go test ./internal/cli -run TestInitSeparatesProjectAndMonitoring` to validate the minimal project configuration, `argos help config` examples and separate monitoring template. In a temporary project, `argos init` followed by `argos validate` should report secret detection, not a disk. With a temporary `XDG_CONFIG_HOME`, `argos init --user` should create a separate configuration that reports the root disk, not Git checks.
 
 ## Documentation and continuity
 
@@ -48,13 +53,18 @@ Use a disposable checkout and a temporary home. Run `go test ./internal/cli ./in
 2. Move a tracked directory referenced by a rule. Add a spare skill containing a broken link. `argos project` should report the unmatched rule; `argos docs status` should not count skill manuals as project documentation.
 3. Cancel `argos project update` with `q`. Repeat, retarget the rule and select the spare skill. Confirm in your own terminal. Check `argos skill check` and the Git index. Restore with the printed ID and compare the original rules, guide and skill assets. Repeat with a conflicting edit: restoration must refuse to overwrite it.
 
+### Suggested checks
+
+In a disposable checkout with a tracked README, a manifest and a scanned guide, preview `argos project rules --toml`. Check that the proposal parses and excludes existing private settings. With `argos project rules --apply`, select `all`: no commands, Souei or skill requirements should be selected. Cancel with Enter at confirmation and compare the files. Repeat in your own terminal, type `apply`, check `argos skill check`, then use `argos project restore ID`. In a connected agent, previews should work but applying suggestions must be refused. Check that root translations do not include nested files with the same name.
+
 ## Documents that change together
 
 | Changed | Must also change |
 |---|---|
-| Code in `internal`, `cmd` or `npm`, except tests | [CHANGELOG.md](CHANGELOG.md) |
+| Changes under `internal`, `cmd` or `npm` (except `*_test.go`), or to `go.mod` or `go.sum` | [CHANGELOG.md](CHANGELOG.md) |
 | A command, an option, either `init` template or a default rule for secrets | [docs/usage.md](docs/usage.md) |
-| A script, a hook, CI or `argos.toml` | This file |
+| Changes under `scripts/`, `.githooks/` or `.github/workflows/`, or to `npm/*.mjs`, `npm/build.sh`, `npm/targets.json` or `argos.toml` | This file |
+| Agent integrations in `internal/guard/`: `*.ts`, `*.js`, `claude.go`, `antigravity.go`, `connect.go` or `integrations.go` | This file |
 | [README.md](README.md) | [README.pt-BR.md](README.pt-BR.md) |
 
 These documents must exist, their links must work, and new names in the root of the repository must be in the list of `argos.toml`. When a document has nothing to say about the change, write why in the message of the commit:
@@ -97,6 +107,16 @@ With Pi on `PATH`, run `node npm/pi.mjs "$HOME/.local/bin/argos"` and repeat wit
 
 To check which hook actually ran, use a disposable account and a temporary Git checkout. Create an empty `.env` with no credentials. Restart the connected agent and request a read of that file. Expect `Argos [global] (secret)` with a user hook or `Argos [project] (secret)` with a project hook. `doctor --user` reports installed files, not a runtime decision. Never use real credentials as test data.
 
+With `on_missing = "ask"`, try a matching write before reading the skill. Check for the rule, target, skill and one-action limit, not a request for the user to read. Decline and check the agent guidance (Claude Code uses model context; Antigravity has a shared reason). Approve once and repeat: another approval must be required until the agent reads the guide in full.
+
+### Antigravity CLI and OpenCode v2
+
+Run `node --test scripts/opencode.test.mjs` for the OpenCode plugin contract, including saved allows, unrelated replies, cancellation, overlapping installations, incomplete reads, compaction and malformed replies. The Go guard tests cover native Antigravity decisions, launcher failures and isolation of skill reads and logs. The npm smoke test runs the generated shell hook and plugin with the packaged CLI. None of these tests runs a live model.
+
+In the OpenCode terminal, request creation of an empty directory outside a disposable checkout and outside temporary scratch space. Check that **Permission required** shows the Argos reason, **Allow once** and **Reject**, without a save option. Reject the action, repeat and allow it once, then request a different directory. Expect a fresh prompt even in auto-accept mode. A model-generated question is not a permission request.
+
+For a live check use a disposable account and checkout, one host and scope at a time. Restart after `argos project setup agents`. Check `/hooks` in Antigravity. Enable `[guard.log]` and a skill rule with `on_missing = "deny"`. Ask the parent to read the whole required guide, then have a child attempt a matching write before and after its own read. Repeat with a sibling and with Boost. Check for separate actor labels, `.env` refusals and a fresh question for each risky action. Decline, cancel and try without a UI. Run `argos project readonly on` and repeat from both agents. Missing events or an execution despite denial mean that host path is not covered. Do not infer protection from `doctor` alone.
+
 ### Git hooks and CI setup
 
 Use `go test -race ./internal/setup ./internal/cli -run 'GitHooks|HookCommand|CI|SetupGit|SetupIntegration|InitialRange'`. The tests use disposable Git repositories: a real commit and push, a custom hook, a stale preview, a missing lock entry, and the verification step extracted from the generated workflow. The latter runs offline, not on GitHub. Check that a secret added and then removed still blocks the range, and that a new branch at the default tip does not recheck unrelated history.
@@ -110,6 +130,8 @@ Run `go test -race ./internal/guard ./internal/policy ./internal/cli` and the No
 In a disposable Git project with the previous OMP extension, run `argos update` with the same installation. Decline the update, then repeat and confirm. An edited extension must stop the update. Restart OMP. Use the [creation rule](docs/usage.md#guard) and request two new files in `src/services/` and one in a subfolder. A session approval covers only the first directory. Compare two distinct script prompts: the numbers and detected effects should identify them without displaying code. Do not count OMP's own prompts as Argos decisions.
 
 For the optional OMP session log, run `go test -race ./internal/guard ./internal/policy` and the Node 24 npm smoke test. In a disposable checkout with one updated OMP connection, enable `[guard.log]` in `argos.toml`. Follow `.argos/logs/omp/<session-id>.jsonl` with `tail -f`. Approve one creation, refuse another, cancel a third, and request a read of an empty `.env`. Check that the choices differ, the denial names `secret`, and no input or output text appears. Disable logging, repeat the denial and confirm the file stays unchanged. Re-enable and resume: new lines must append without restoring permission. `git check-ignore` should match the log.
+
+With `jq` installed, run `sh scripts/count-tool-results.sh .argos/logs/omp/<session-id>.jsonl` to count `tool_result` events in one session. Both successful and failed results count; calls without a result do not.
 
 ### Project skills
 
@@ -155,5 +177,5 @@ Only the owner authorizes publication. Do not push a `v*` tag as a test.
 ## What is only tested by hand
 
 - `argos allow` and `argos readonly off` need a person at a terminal outside of an agent.
-- `argos connect` with real sessions of Claude Code and Oh My Pi, in a temporary project.
+- `argos connect` with real agent sessions and delegated tools in a temporary project.
 - `argos judge` with real models. The tests use a program that pretends to be one.

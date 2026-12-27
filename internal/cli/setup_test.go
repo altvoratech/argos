@@ -54,7 +54,7 @@ func TestSetupDeclineAndInterruptedInput(t *testing.T) {
 		noSetupFile(t, ".agents")
 	}
 	t.Chdir(t.TempDir())
-	guided(t, "n\nn\ny\nn\nn\nn\nn\n", "init", "--setup")
+	guided(t, "n\nn\ny\nn\nn\nn\nn\nn\nn\n", "init", "--setup")
 	noSetupFile(t, config.FileName)
 }
 
@@ -195,12 +195,12 @@ func TestSetupAgentsAndSoueiAreIndependent(t *testing.T) {
 	before := setupFile(t, config.FileName)
 	const settings = `{"permissions":{"allow":["Read"]},"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"other"}]}]}}`
 	doctorFile(t, ".claude/settings.json", settings, 0o600)
-	guided(t, "y\ny\nn\nn\n", "setup", "agents")
+	guided(t, "y\ny\nn\nn\nn\nn\n", "setup", "agents")
 	noSetupFile(t, ".omp")
 	if string(setupFile(t, ".claude/settings.json")) != settings {
 		t.Fatal("declining altered Claude settings")
 	}
-	guided(t, "y\ny\nn\ny\n", "setup", "agents")
+	guided(t, "y\ny\nn\nn\nn\ny\n", "setup", "agents")
 	var got struct {
 		Permissions struct{ Allow []string }
 		Hooks       map[string][]json.RawMessage
@@ -213,7 +213,7 @@ func TestSetupAgentsAndSoueiAreIndependent(t *testing.T) {
 	if !doctorHook("omp", ".omp/extensions/argos.ts") || !bytes.Equal(before, setupFile(t, config.FileName)) {
 		t.Fatal("agent setup missing or changed the configuration")
 	}
-	guided(t, "n\n", "setup", "agents")
+	guided(t, "n\nn\nn\n", "setup", "agents")
 	noSetupFile(t, ".pi")
 	if !bytes.Equal(updated, setupFile(t, ".claude/settings.json")) {
 		t.Fatal("second setup duplicated hooks")
@@ -237,7 +237,7 @@ func TestSetupConflictLeavesOtherChoicesUntouched(t *testing.T) {
 	newRepo(t, "")
 	before := setupFile(t, config.FileName)
 	doctorFile(t, ".omp/extensions/argos.ts", "my extension", 0o600)
-	stdin(t, "y\nask\nall\ny\ny\ny\nn\nn\nn\ny\n")
+	stdin(t, "y\nask\nall\ny\ny\ny\nn\nn\nn\nn\nn\ny\n")
 	if _, err := output(t, "setup"); err == nil || !strings.Contains(err.Error(), "argos.ts") {
 		t.Fatalf("ignored a conflicting extension: %v", err)
 	}
@@ -253,12 +253,12 @@ func TestSetupIntegrationWarningsPreserveProjectPolicy(t *testing.T) {
 	before := setupFile(t, config.FileName)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	out := guided(t, "n\ny\nn\nn\n", "setup", "agents")
+	out := guided(t, "n\ny\nn\nn\nn\nn\n", "setup", "agents")
 	if !strings.Contains(out, "verify.root excludes .omp/") {
 		t.Fatalf("missing warnings before confirmation: %s", out)
 	}
 	noSetupFile(t, ".omp")
-	guided(t, "n\ny\nn\ny\n", "setup", "agents")
+	guided(t, "n\ny\nn\nn\nn\ny\n", "setup", "agents")
 	// An older installation may already have both scopes.
 	doctorFile(t, filepath.Join(home, ".omp/agent/extensions/argos.ts"), "// Created by: argos connect omp\npi.on(\"tool_call\", guard);", 0o600)
 	guided(t, "n\ny\ny\n", "setup", "skills")
@@ -300,7 +300,7 @@ func TestSetupGitPreviewIsAtomic(t *testing.T) {
 		noSetupFile(t, commit)
 		noSetupFile(t, push)
 	}
-	stdin(t, "n\nn\nn\nn\nn\nn\ny\ny\ny\n")
+	stdin(t, strings.Repeat("n\n", 8)+"y\ny\ny\n")
 	if _, err := output(t, "setup"); err == nil || !strings.Contains(err.Error(), "devDependency") {
 		t.Fatalf("missing CI dependency: %v", err)
 	}

@@ -22,7 +22,6 @@ type Origin struct {
 var agents = []struct{ name, pattern string }{
 	{"omp", ".omp/agent/sessions/*/*.jsonl"},
 	{"pi", ".pi/agent/sessions/*/*.jsonl"},
-	{"ciel", ".ciel/agent/sessions/*/*.jsonl"},
 	{"claude", ".claude/projects/*/*.jsonl"},
 }
 

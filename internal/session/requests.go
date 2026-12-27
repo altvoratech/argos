@@ -39,7 +39,7 @@ type Request struct {
 	here   bool // Some call touched the project.
 }
 
-// record joins the fields of both formats: Oh My Pi, Pi and Ciel, and Claude Code.
+// record combines the Pi and Oh My Pi format with Claude Code's.
 type record struct {
 	Type      string    `json:"type"`
 	Timestamp time.Time `json:"timestamp"`

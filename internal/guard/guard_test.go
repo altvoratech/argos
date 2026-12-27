@@ -115,10 +115,10 @@ func TestOrdersForNoChanges(t *testing.T) {
 		"as bordas , o logo nao muda, comece por eles":                false,
 		"nao mude a cor do botão, corrija o alinhamento":              false,
 		"adicionar uma transformação sem mexer nos json atuais":       false,
-		"o correto era o ciel nao mudar abruptamente":                 false,
+		"o correto era o chat nao mudar abruptamente":                 false,
 		"faça a comparação. mas nao execute push ou restaure":         false,
 		"Não execute operações destrutivas sem autorização":           false,
-		"POIS ESSA CAMADA O CIEL NAO IMPLEMENTOU. NECESSARIO REVISAR": false,
+		"POIS ESSA CAMADA O CHAT NAO IMPLEMENTOU. NECESSARIO REVISAR": false,
 		"se o guardian nao executa como ele pode negar?":              false,
 		"corrija o texto:\n> não execute mudanças\n":                  false,
 	} {
@@ -143,11 +143,11 @@ func TestOrderHoldsUntilTheNextMessage(t *testing.T) {
 	if err := s.stopped("s1"); err != nil {
 		t.Fatal(err)
 	}
-	if on, _ := s.readOnly("s1", "/"); !on {
+	if on, _ := s.readOnly("s1"); !on {
 		t.Error("the order must hold until the user speaks")
 	}
 	say("vamos para a etapa 3", false)
-	if on, _ := s.readOnly("s2", "/"); on {
+	if on, _ := s.readOnly("s2"); on {
 		t.Error("another session is not concerned")
 	}
 	if _, err := s.prompt("../x", "a"); err == nil {

@@ -36,7 +36,7 @@ $ argos verify
     changed without theme.generated.css. Run: npm run tokens
 ```
 
-**Agentes conectados:** o Argos permite edições de rotina, recusa a leitura de segredos e pede sua aprovação antes de ações destrutivas. Se você disser “não altere nada”, ele recusa edições até a sua próxima mensagem.
+**Agentes conectados:** o Argos permite edições de rotina, recusa a leitura de segredos e pede sua aprovação antes de ações destrutivas. Use `argos project readonly on` para bloquear mudanças em todas as sessões, mesmo quando o agente não envia as mensagens do usuário.
 
 ```text
 Argos #1 · main agent · write
@@ -50,7 +50,9 @@ Allow this action?
 
 Nesse exemplo, `[global]` indica que o hook da sua conta aplicou uma **regra do projeto**. Um hook instalado só neste repositório mostra `[project]`. Veja [como identificar o hook ativo](docs/usage.md#identifying-the-active-hook), atualizar versões antigas e resolver duplicidades.
 
-Uma aprovação única não autoriza a próxima ação. A [aprovação por sessão no OMP](docs/usage.md#approval-in-oh-my-pi) vale só para a regra de criação e a pasta exibidas. O Argos não é uma sandbox: não vê comandos executados fora dos agentes conectados e dos hooks do Git. O `verify` nunca edita arquivos nem os adiciona ao stage.
+Uma aprovação única não autoriza a próxima ação. A [aprovação por sessão no OMP](docs/usage.md#approval-in-oh-my-pi) vale só para a regra de criação e a pasta exibidas. O Argos não é uma sandbox: não vê comandos executados fora dos agentes conectados e dos hooks do Git.
+
+As verificações nativas do `verify` nunca editam arquivos nem os adicionam ao stage. Revise as entradas `[[verify.command]]` e os scripts que elas chamam antes de rodar `verify` ou ativar os hooks do Git. Eles rodam na raiz do projeto com suas permissões e podem alterar arquivos ou o stage.
 
 ## Instalação
 
@@ -61,7 +63,7 @@ npm install --global @altvoratech/argos
 argos doctor --user
 ```
 
-Para proteger vários projetos, rode `argos setup --user` no seu terminal. Escolha Claude Code, Oh My Pi ou Pi, revise os arquivos e confirme. Enter pula cada opção. Reinicie os agentes escolhidos. Se preferir conectar o agente em um único repositório, use `argos setup agents` nele.
+Para proteger vários projetos, rode `argos user setup` no seu terminal. Escolha Claude Code, Oh My Pi, Pi, Antigravity CLI ou OpenCode v2, revise os arquivos e confirme. Enter pula cada opção. Reinicie os agentes escolhidos. Se preferir conectar o agente em um único repositório, use `argos project setup agents` nele. Confira a [cobertura e os limites](docs/usage.md#antigravity-cli-and-opencode-v2) antes de confiar na proteção dos subagentes.
 
 Para equipes ou CI, você também pode fixar a versão do Argos como **dependência de desenvolvimento**. Versione `package.json` e `package-lock.json` para que todos usem a mesma versão. Não é preciso instalar o Argos globalmente nem ter Go.
 

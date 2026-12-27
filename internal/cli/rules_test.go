@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"os"
@@ -91,14 +92,110 @@ run = "pnpm test"
 	if len(report.UnconfiguredSkills) != 1 || report.UnconfiguredSkills[0] != "custom-db" {
 		t.Fatalf("unconfigured skills = %v", report.UnconfiguredSkills)
 	}
-	if out := docsRun(t, "project", "rules", "--toml"); !strings.Contains(out, "[[verify.same_keys]]") || !strings.Contains(out, "pnpm run lint") {
-		t.Fatalf("unexpected TOML output: %s", out)
+	proposal := docsRun(t, "project", "rules", "--toml")
+	parsed, err := config.Parse(config.FileName, []byte(proposal))
+	if err != nil || parsed.Verify == nil || !parsed.Verify.Links || !parsed.Verify.Structure ||
+		len(parsed.Verify.SameKeys) != 1 || len(parsed.Verify.Required) == 0 || len(parsed.Verify.Root) == 0 ||
+		!strings.Contains(proposal, "pnpm run lint") || strings.Contains(proposal, "private-lint-secret") {
+		t.Fatalf("invalid or incomplete TOML proposal: %v: %s", err, proposal)
 	}
 	if !bytes.Equal(before, setupFile(t, config.FileName)) {
 		t.Fatal("rules --toml wrote argos.toml")
 	}
 	if out := docsRun(t, "project", "rules"); !strings.Contains(out, "custom-db") || !strings.Contains(out, "argos project rules --apply") || strings.Contains(out, "Skipped: Skipped ") || !strings.Contains(out, "Skipped 2 untracked files.") {
 		t.Fatalf("unexpected human output: %s", out)
+	}
+}
+
+func TestBulkSelectionExcludesCommandsAnalyzerAndSkills(t *testing.T) {
+	r := newRepo(t, `
+[guard.skills]
+enabled = false
+on_missing = "deny"
+[[guard.skills.require]]
+name = "legacy"
+files = ["db/**"]
+skills = ["old"]
+`)
+	isolatedHome(t)
+	r.write("go.mod", "module demo\n")
+	r.write("README.md", "# Demo")
+	r.write(".agents/skills/argos/SKILL.md", "---\nname: argos\ndescription: Guide\n---\nGuide")
+	bin := t.TempDir()
+	doctorFile(t, filepath.Join(bin, "souei"), "#!/bin/sh\nexit 0\n", 0o700)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	root, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := setupFile(t, config.FileName)
+	c, err := config.Parse(filepath.Join(root, config.FileName), base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := collectRules(t.Context(), root, c, base, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := report.Suggestions
+	p := &prompts{input: bufio.NewScanner(strings.NewReader("all\ny\n"))}
+	selected, err := chooseRules(p, rules, 1, "skip")
+	if err != nil || selected[0] {
+		t.Fatalf("bulk selection included an existing review item: %v %v", selected, err)
+	}
+	opts, _, err := selectedRules(p, c, rules, 1, selected)
+	if err != nil || opts.Links == nil || len(opts.Root) == 0 || opts.Structure != nil || len(opts.Commands)+len(opts.SkillRequires) != 0 {
+		t.Fatalf("unsafe bulk selection: %+v %v", opts, err)
+	}
+	individual := make(map[int]bool)
+	for i, r := range rules {
+		if r.group() != staticRule {
+			individual[i] = true
+		}
+	}
+	opts, preview, err := selectedRules(p, c, rules, 0, individual)
+	text := strings.Join(preview, "\n")
+	if err != nil || opts.Structure == nil || len(opts.Commands) != 2 || opts.Enabled == nil || !*opts.Enabled ||
+		!strings.Contains(text, "legacy") || !strings.Contains(text, "db/**") || !strings.Contains(text, "on_missing = deny") {
+		t.Fatalf("incomplete explicit preview: %s %v", text, err)
+	}
+}
+
+func TestNewProjectStatusAndWizardSuggestions(t *testing.T) {
+	r := newRepo(t, "")
+	isolatedHome(t)
+	r.git("rm", "-q", config.FileName)
+	r.write("README.md", "# App")
+	r.write("package.json", `{"scripts":{"lint":"never-run"}}`)
+	status := docsRun(t, "project")
+	for _, want := range []string{"No project rules", "Git hook:", "GitHub Actions:", "Rule suggestions:", "Souei (optional)"} {
+		if !strings.Contains(status, want) {
+			t.Fatalf("missing %s: %s", want, status)
+		}
+	}
+	out := guided(t, "all\nq\n", "project", "setup")
+	if !strings.Contains(out, "verify.required") || !strings.Contains(out, "verify.command/lint") || strings.Contains(out, "never-run") {
+		t.Fatalf("unexpected guided suggestions: %s", out)
+	}
+	noSetupFile(t, config.FileName)
+}
+
+func TestSuggestedRulesProtectEditedContext(t *testing.T) {
+	r := newRepo(t, "")
+	isolatedHome(t)
+	r.write("README.md", "# Demo")
+	docsRun(t, "skill", "update", "--scan")
+	const manual = ".agents/skills/argos/references/project-map.md"
+	docsWrite(t, manual, "manual changes")
+	before := setupFile(t, config.FileName)
+	for _, args := range [][]string{{"project", "rules", "--apply"}, {"project", "update"}} {
+		stdin(t, "all\n")
+		if _, err := output(t, args...); err == nil || !strings.Contains(err.Error(), "manual or has been edited") {
+			t.Fatalf("%v failed to protect manual changes: %v", args, err)
+		}
+		if !bytes.Equal(before, setupFile(t, config.FileName)) || string(setupFile(t, manual)) != "manual changes" {
+			t.Fatal("partial rule application after context failure")
+		}
 	}
 }
 
@@ -232,7 +329,7 @@ func TestProjectDoctorDoesNotFallbackToUserConfig(t *testing.T) {
 func TestProjectScopeIncludesLocalCommandsAndEnrichedStatus(t *testing.T) {
 	r := newRepo(t, "")
 	isolatedHome(t)
-	guided(t, "y\nn\nn\ny\n", "setup", "agents")
+	guided(t, "y\nn\nn\nn\nn\ny\n", "setup", "agents")
 	legacySettings(t, ".claude/settings.json", "project")
 	r.write("README.md", "# App\n")
 	r.write("package.json", `{"scripts":{"lint":"eslint"}}`)
@@ -267,11 +364,9 @@ func TestProjectScopeIncludesLocalCommandsAndEnrichedStatus(t *testing.T) {
 	for _, args := range [][]string{
 		{"help", "project", "rules"},
 		{"project", "rules", "--help"},
-		{"rules", "help"},
 		{"help", "project", "doctor"},
 		{"help", "project", "allow"},
 		{"help", "project", "readonly"},
-		{"help", "project", "judge"},
 	} {
 		if h, err := output(t, args...); err != nil || !strings.Contains(h, "Usage: argos ") {
 			t.Fatalf("%v: %q %v", args, h, err)
@@ -283,14 +378,22 @@ func TestProjectScopeIncludesLocalCommandsAndEnrichedStatus(t *testing.T) {
 		{"user", "context"},
 		{"user", "requests"},
 		{"user", "judge"},
+		{"rules"},
+		{"help", "rules"},
+		{"project", "context"},
+		{"project", "requests"},
+		{"project", "judge", "--dry-run"},
+		{"project", "judge", "--project", "--dry-run"},
+		{"help", "project", "judge"},
 	} {
 		if _, err := output(t, args...); err == nil {
-			t.Fatalf("user accepted project command %v", args)
+			t.Fatalf("accepted unexpected command %v", args)
 		}
 	}
-	// Verify judge keeps accepting its own --project flag under argos project.
-	if _, err := output(t, "project", "judge", "--project", "--dry-run"); err != nil && strings.Contains(err.Error(), "already fixes the scope") {
-		t.Fatalf("project judge rejected --project flag: %v", err)
+	for _, name := range []string{"context", "requests", "judge"} {
+		if out := docsRun(t, "help", name); !strings.Contains(out, "Usage: argos "+name) {
+			t.Errorf("missing original command help for %s", name)
+		}
 	}
 }
 
@@ -357,29 +460,38 @@ run = "go vet ./..."
 }
 
 func TestProjectRulesRootLocalesOptOutsAndManifestEdgeCases(t *testing.T) {
-	// Root locale JSON files must list explicit filenames instead of "*.json",
-	// because glob.Compile prepends "**/" to slashless patterns.
+	// Homonyms in a nested directory must not participate in the root rule.
 	r := newRepo(t, "")
 	isolatedHome(t)
 	r.write("en.json", `{"k":"v"}`)
 	r.write("pt-BR.json", `{"k":"v"}`)
 	r.write("sub/config.json", `{"other":true}`)
+	r.write("sub/en.json", `{"other":true}`)
+	r.write("mixed/en.JSON", `{"k":"v"}`)
+	r.write("mixed/es.json", `{"k":"v"}`)
 	raw := docsRun(t, "project", "rules", "--json")
 	var report rulesReport
 	if err := json.Unmarshal([]byte(raw), &report); err != nil {
 		t.Fatal(err)
 	}
-	foundRootLocale := false
-	for _, s := range report.Suggestions {
-		if s.ID == "verify.same_keys/locales" {
-			foundRootLocale = true
-			if strings.Contains(s.TOML, "*.json") || !strings.Contains(s.TOML, `"en.json", "pt-BR.json"`) {
-				t.Fatalf("root locale rule would match subdirectories: %s", s.TOML)
-			}
-		}
+	proposal := docsRun(t, "project", "rules", "--toml")
+	cfg, err := config.Parse(config.FileName, []byte(proposal))
+	if err != nil || len(cfg.Verify.SameKeys) != 2 {
+		t.Fatalf("expected two valid locale rules: %v: %s", err, proposal)
 	}
-	if !foundRootLocale {
-		t.Fatalf("missing root locale suggestion: %s", raw)
+	for _, r := range cfg.Verify.SameKeys {
+		switch r.Name {
+		case "locales":
+			if !r.FileSet.Match("en.json") || !r.FileSet.Match("pt-BR.json") || r.FileSet.Match("sub/en.json") {
+				t.Fatalf("root locales escaped their directory: %v", r.Files)
+			}
+		case "mixed":
+			if !r.FileSet.Match("mixed/en.JSON") || !r.FileSet.Match("mixed/es.json") {
+				t.Fatalf("mixed-case locales omitted: %v", r.Files)
+			}
+		default:
+			t.Fatalf("unexpected locale rule %s", r.Name)
+		}
 	}
 
 	// Explicit empty lists opt out of same_keys, command, and guard.skills.require.
@@ -525,8 +637,8 @@ func TestHintsAndBrokenLocalSoueiAndDoctorFallback(t *testing.T) {
 	}
 
 	// Already-connected hints must use scoped commands.
-	guided(t, "y\nn\nn\ny\n", "setup", "agents")
-	setupAgentsOut := guided(t, "n\nn\n", "setup", "agents")
+	guided(t, "y\nn\nn\nn\nn\ny\n", "setup", "agents")
+	setupAgentsOut := guided(t, "n\nn\nn\nn\n", "setup", "agents")
 	if !strings.Contains(setupAgentsOut, "argos project update --hooks") {
 		t.Fatalf("setup agents printed stale refresh hint: %s", setupAgentsOut)
 	}

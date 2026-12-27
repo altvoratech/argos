@@ -7,12 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -51,17 +49,13 @@ func reviewProject(action string, args []string) error {
 	if err != nil {
 		return err
 	}
-	if data == nil {
+	hasConfig := data != nil
+	if !hasConfig {
+		if action != "status" {
+			return errors.New("no project argos.toml; run argos project setup first")
+		}
 		fmt.Println("No project rules yet. Start here: argos project setup (or preview rules: argos project rules)")
-		projStatus, projErr := projectAgentUpdates(root)
-		if projErr != nil && len(projStatus) == 0 {
-			fmt.Println("optional Project hooks: cannot inspect project agent integrations")
-		}
-		doctorAgents(root, nil, nil, projStatus)
-		if action == "status" {
-			return nil
-		}
-		return errors.New("no project argos.toml; run argos project setup first")
+		data = []byte(projectTemplate)
 	}
 	c, err := config.Parse(filepath.Join(root, config.FileName), data)
 	if err != nil {
@@ -86,13 +80,19 @@ func reviewProject(action string, args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Println("Rules: local argos.toml. Verify checks staged files, not working edits.")
-	if slices.Contains(changes.Unstaged, config.FileName) || slices.Contains(changes.Untracked, config.FileName) {
+	rules, err := collectRulesFrom(root, c, data, hasConfig, changes, installed)
+	if err != nil {
+		return err
+	}
+	if hasConfig {
+		fmt.Println("Rules: local argos.toml. Static checks use Git; commands run on working files.")
+	}
+	if hasConfig && (slices.Contains(changes.Unstaged, config.FileName) || slices.Contains(changes.Untracked, config.FileName)) {
 		fmt.Println("Your local rules are not fully staged. Review argos.toml before sharing them.")
 	}
 	fmt.Printf("Skills: %d installed. Project context: %s.\n", len(installed), state)
 	if action == "status" {
-		if state == skills.NoContext {
+		if hasConfig && state == skills.NoContext {
 			guide, err := plan.ReadLimit(skills.GeneratedPath, 1<<20)
 			if err != nil {
 				return err
@@ -109,7 +109,7 @@ func reviewProject(action string, args []string) error {
 				fmt.Println("No Argos guide. To create one: argos project setup skills")
 			}
 		}
-		if c.Verify != nil {
+		if hasConfig && c.Verify != nil {
 			fmt.Println("Git rules:", strings.Join(verify.Names(*c.Verify), ", "))
 		}
 		if c.Guard != nil && c.Guard.Skills != nil && c.Guard.Skills.Enabled {
@@ -124,12 +124,14 @@ func reviewProject(action string, args []string) error {
 			fmt.Println("optional Project hooks: cannot inspect project agent integrations")
 		}
 		doctorAgents(root, c, nil, projStatus)
+		label := "Souei (optional):"
 		if needsSouei(c.Verify) {
-			if program, err := souei.Find(root); err == nil {
-				fmt.Println("Souei:", check.Clean(program))
-			} else {
-				fmt.Println("Souei:", check.Clean(err.Error()))
-			}
+			label = "Souei (required):"
+		}
+		if program, err := souei.Find(root); err == nil {
+			fmt.Println(label, check.Clean(program))
+		} else {
+			fmt.Println(label, check.Clean(err.Error()))
 		}
 		if _, supported := doctorGit(); supported {
 			if _, err := os.Lstat(filepath.Join(root, ".git")); err == nil {
@@ -160,7 +162,7 @@ func reviewProject(action string, args []string) error {
 							}
 						}
 					}
-					if c.Verify != nil && missingHook && !blockedHook {
+					if hasConfig && c.Verify != nil && missingHook && !blockedHook {
 						fmt.Println("Install missing Git hooks with: argos project setup hooks")
 					} else if c.Verify != nil && huskyDir != "" && !allInstalled {
 						parent := filepath.Dir(huskyDir)
@@ -187,13 +189,14 @@ func reviewProject(action string, args []string) error {
 				}
 			}
 		}
-		if rules, err := collectRulesFrom(root, c, data, true, changes, installed); err == nil {
-			if len(rules.Suggestions) > 0 {
-				fmt.Printf("Rule suggestions: %d available (preview: argos project rules)\n", len(rules.Suggestions))
-			}
-			if len(rules.UnconfiguredSkills) > 0 {
-				fmt.Printf("Unconfigured skills: %s\n", check.Clean(strings.Join(rules.UnconfiguredSkills, ", ")))
-			}
+		if len(rules.Suggestions) > 0 {
+			fmt.Printf("Rule suggestions: %d available (preview: argos project rules)\n", len(rules.Suggestions))
+		}
+		if len(rules.UnconfiguredSkills) > 0 {
+			fmt.Printf("Unconfigured skills: %s\n", check.Clean(strings.Join(rules.UnconfiguredSkills, ", ")))
+		}
+		if !hasConfig {
+			return nil
 		}
 		for _, item := range items {
 			if item.addRoot != "" || item.dropRoot != "" || item.skill.Name != "" && item.skill.Path == "" || item.unmatched {
@@ -204,23 +207,18 @@ func reviewProject(action string, args []string) error {
 		fmt.Println("Check staged files: argos project verify   Account hooks: argos user")
 		return nil
 	}
-	if projStatus, _ := projectAgentUpdates(root); slices.ContainsFunc(slices.Collect(maps.Values(projStatus)), func(s guard.AgentStatus) bool { return s == guard.Outdated }) {
-		fmt.Println("Note: project agent hooks have updates available. Run: argos project update --hooks")
+	projStatus, _ := projectAgentUpdates(root)
+	for _, status := range projStatus {
+		if status == guard.Outdated {
+			fmt.Println("Note: project agent hooks have updates available. Run: argos project update --hooks")
+			break
+		}
 	}
 	showItems(items)
-	fmt.Println()
 	p := &prompts{input: bufio.NewScanner(os.Stdin)}
-	choices := p.line(`Select items (e.g. "1 3"; Enter syncs guides only, q cancels) [sync guides]:`)
-	if p.err != nil {
-		return endPrompt(p.err)
-	}
-	selected := make(map[int]bool)
-	for _, token := range strings.Fields(strings.ReplaceAll(choices, ",", " ")) {
-		n, err := strconv.Atoi(token)
-		if err != nil || n < 1 || n > len(items) {
-			return errors.New("invalid selection; nothing changed")
-		}
-		selected[n-1] = true
+	selected, err := chooseRules(p, rules.Suggestions, len(items), "sync guides only")
+	if err != nil {
+		return err
 	}
 	edits, archive, err := selectChanges(p, c, items, selected)
 	if err != nil {
@@ -243,6 +241,27 @@ func reviewProject(action string, args []string) error {
 		if err != nil {
 			return err
 		}
+	}
+	opts, additions, err := selectedRules(p, c, rules.Suggestions, len(items), selected)
+	if err != nil {
+		return err
+	}
+	if opts.Changes() {
+		data, err = config.Configure(data, opts)
+		if err != nil {
+			return err
+		}
+		hadVerify := c.Verify != nil
+		c, err = config.Parse(c.Path, data)
+		if err != nil {
+			return err
+		}
+		if !hadVerify && c.Verify != nil {
+			preview = append(preview, "Add [verify] (staged secret detection)")
+		}
+		preview = append(preview, additions...)
+	}
+	if len(edits) != 0 || opts.Changes() {
 		if err = plan.Put(config.FileName, data); err != nil {
 			return err
 		}
@@ -254,11 +273,17 @@ func reviewProject(action string, args []string) error {
 		}
 		preview = append(preview, lines...)
 	}
+	return finishReview(plan, root, c, preview, enrich)
+}
+
+// Both rule application and migration review commit the policy and its
+// generated documents together, with a single confirmation and undo ID.
+func finishReview(plan *setup.Plan, root string, c *config.Config, preview []string, enrich bool) error {
 	guide, err := plan.ReadLimit(skills.GeneratedPath, 1<<20)
 	if err != nil {
 		return err
 	}
-	scan := enrich || state != skills.NoContext || needsContext(c)
+	scan := enrich || skills.Scanned(guide) || needsContext(c)
 	if scan {
 		if !enrich {
 			if err := planScan(plan, root, c, false); err != nil {
@@ -312,7 +337,7 @@ func reviewProject(action string, args []string) error {
 		return err
 	}
 	fmt.Println("Undo this review: argos project restore", id)
-	return applyPlans("Project updated. No hooks, agent settings or Git index changed.", plan)
+	return applyPlans("Project updated. Review changes before staging. No hooks, agent settings or Git index changed.", plan)
 }
 
 // Run setup.PlanCI without Apply so CI readiness matches argos project setup ci
@@ -323,7 +348,7 @@ func ciStatusLine(ciPlan *setup.Plan, root string, needSouei bool) string {
 		return "GitHub Actions: not configured"
 	}
 	if data == nil {
-		return ""
+		return "GitHub Actions: no Argos workflow (automatic setup requires a locked npm project)"
 	}
 	if _, err := setup.PlanCI(ciPlan, root, needSouei); err != nil {
 		var pathErr *os.PathError

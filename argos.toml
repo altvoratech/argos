@@ -4,10 +4,10 @@ name = "argos"
 
 [verify]
 links = true
-required = ["README.md", "README.pt-BR.md", "CHANGELOG.md", "TESTING.md", "AGENTS.md", "LICENSE", "docs/usage.md", "docs/architecture.md", "docs/roadmap.md"]
+required = ["README.md", "README.pt-BR.md", "CHANGELOG.md", "TESTING.md", "AGENTS.md", "LICENSE", "docs/usage.md", "docs/architecture.md", "docs/roadmap.md", ".githooks/commit-msg",".githooks/pre-push","scripts/check.sh"]
 root = [
   "README.md", "README.pt-BR.md", "CHANGELOG.md", "TESTING.md", "AGENTS.md", "LICENSE", "argos.toml", "go.mod", "go.sum", ".gitignore",
-  ".githooks/", ".github/", "cmd/", "docs/", "internal/", "npm/", "scripts/",
+  ".githooks/", ".github/", "cmd/", "docs/", "internal/", "npm/", "scripts/",".agents/"
 ]
 
 [[verify.together]]
@@ -20,7 +20,13 @@ message = "Both languages say the same."
 # message of the commit: Argos-Allow: together/changelog - only moves code
 [[verify.together]]
 name = "changelog"
-when = ["internal/**", "cmd/**", "npm/**"]
+when = [
+  "internal/**",
+  "cmd/**",
+  "npm/**",
+  "go.mod",
+  "go.sum",
+]
 except = ["*_test.go"]
 require = ["CHANGELOG.md"]
 message = "Write what changes for the user, in [Unreleased]."
@@ -34,6 +40,103 @@ message = "Every command and option is in the usage guide."
 
 [[verify.together]]
 name = "testing"
-when = ["scripts/**", ".githooks/**", ".github/workflows/**", "npm/*.mjs", "npm/build.sh", "npm/targets.json", "argos.toml"]
+when = [
+  "scripts/**",
+  ".githooks/**",
+  ".github/workflows/**",
+  "npm/*.mjs",
+  "npm/build.sh",
+  "npm/targets.json",
+  "argos.toml",
+  "internal/guard/*.ts",
+  "internal/guard/*.js",
+  "internal/guard/claude.go",
+  "internal/guard/antigravity.go",
+  "internal/guard/connect.go",
+  "internal/guard/integrations.go",
+]
 require = ["TESTING.md"]
-message = "It explains what each check does."
+message = "Document changes to checks and agent integrations in TESTING.md."
+
+[[verify.forbid]]
+name = "git-bypass"
+files = [
+  "scripts/**",
+  ".githooks/**",
+  ".github/workflows/**",
+  "npm/**/*.mjs",
+  "npm/**/*.js",
+  "npm/**/*.sh",
+  "npm/**/package.json",
+]
+pattern = '--no-verify\b'
+message = "Do not bypass Git hooks. Resolve the violation or request an explicit exception."
+
+[[verify.command]]
+name = "clean-root"
+on = ["commit"]
+timeout = "10s"
+run = '''
+files=$(git ls-files --others --exclude-standard -- ':(top,glob)*') || exit 1
+if [ -n "$files" ]; then
+  printf '%s\n' 'Untracked files in the repository root:' "$files" >&2
+  exit 1
+fi
+'''
+
+[guard.log]
+enabled = true
+
+
+[[guard.create]]
+name = "core"
+files = [
+  "internal/guard/**",
+  "internal/policy/**",
+  "internal/verify/**",
+]
+message = "New protection components require explicit approval. Reuse existing implementations when possible."
+
+
+[[guard.create]]
+name = "distribution"
+files = ["npm/**"]
+message = "New distribution files require approval before inclusion in the npm package."
+
+[[guard.create]]
+name = "future"
+files = [
+  "internal/judge/**",
+  "internal/session/**",
+  "internal/probe/**",
+  "internal/episode/**",
+  "internal/writers/**",
+  "internal/notify/**",
+]
+message = "This module is outside the current project protection scope. New implementations require explicit approval."
+
+
+[guard.skills]
+enabled = true
+on_missing = "ask"
+on_compact = "invalidate"
+check_context = true
+
+[[guard.skills.require]]
+name = "argos"
+files = [
+  "*.go",
+  "internal/guard/*.ts",
+  "internal/guard/*.js",
+  "scripts/*.mjs",
+  "npm/**/*.mjs",
+  "npm/**/*.js",
+]
+skills = ["argos"]
+on = ["write"]
+
+[[guard.skills.require]]
+name = "documentation"
+files = ["*.md", "*.mdx"]
+skills = ["argos", "argos-reconcile"]
+on = ["write"]

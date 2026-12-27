@@ -20,9 +20,11 @@ import (
 )
 
 type requirement struct {
-	root, name string
-	rule       *config.RequireSkill
-	settings   *config.Skills
+	root, name   string
+	rule         *config.RequireSkill
+	settings     *config.Skills
+	action, path string
+	moreTargets  bool
 }
 
 type requirements []requirement
@@ -34,7 +36,8 @@ func (needs *requirements) collect(root string, settings *config.Skills) func(st
 		if action == "write" {
 			protected := rel == config.FileName || rel == ".claude/settings.json" || rel == ".claude/settings.local.json" ||
 				rel == ".omp" || rel == ".omp/extensions" || rel == ".omp/extensions/argos.ts" || rel == ".claude" ||
-				rel == ".pi" || rel == ".pi/extensions" || rel == ".pi/extensions/argos.ts"
+				rel == ".pi" || rel == ".pi/extensions" || rel == ".pi/extensions/argos.ts" ||
+				rel == "opencode.json" || rel == "opencode.jsonc" || rel == ".opencode/opencode.json" || rel == ".opencode/opencode.jsonc"
 			if settings.CheckContext {
 				protected = protected || skills.Protect(rel, "argos") || skills.Protect(rel, "argos-reconcile")
 			}
@@ -56,8 +59,11 @@ func (needs *requirements) collect(root string, settings *config.Skills) func(st
 				continue
 			}
 			for _, name := range rule.Skills {
-				if !slices.ContainsFunc(*needs, func(r requirement) bool { return r.name == name && r.root == root }) {
-					*needs = append(*needs, requirement{root, name, rule, settings})
+				idx := slices.IndexFunc(*needs, func(r requirement) bool { return r.name == name && r.root == root })
+				if idx < 0 {
+					*needs = append(*needs, requirement{root: root, name: name, rule: rule, settings: settings, action: action, path: rel})
+				} else if r := &(*needs)[idx]; r.path != rel || r.action != action {
+					r.moreTargets = true
 				}
 			}
 		}
@@ -138,10 +144,16 @@ func (s Store) endSkills(event Event) error {
 	})
 }
 
-func (s Store) checkSkills(ctx context.Context, event Event, needs requirements) []policy.Finding {
+type skillProblem struct {
+	summary  string
+	guidance string
+}
+
+func (s Store) checkSkills(ctx context.Context, event Event, needs requirements) ([]policy.Finding, []string) {
 	var issues []policy.Finding
+	var guidance []string
 	// Inspect the project once per action and outside the session lock.
-	contextIssues := make(map[string]string)
+	contextIssues := make(map[string]skillProblem)
 	for _, r := range needs {
 		if !r.settings.CheckContext || r.name != "argos" && r.name != "argos-reconcile" {
 			continue
@@ -152,11 +164,11 @@ func (s Store) checkSkills(ctx context.Context, event Event, needs requirements)
 		state, err := skills.ContextState(ctx, r.root, nil)
 		switch {
 		case err != nil:
-			contextIssues[r.root] = "Cannot inspect project context. Run argos docs status and ask the user to resolve the error."
+			contextIssues[r.root] = skillProblem{"Argos could not check the project context.", "Run argos docs status and ask the user to resolve the error."}
 		case state != skills.Current:
-			contextIssues[r.root] = "Project context is missing or stale. Run argos docs status. Ask the user to refresh it with argos skill update --scan, then reread the required skill."
+			contextIssues[r.root] = skillProblem{"Project context is missing or stale.", "Run argos docs status. Ask the user to refresh it with argos skill update --scan, then reread the required skill."}
 		default:
-			contextIssues[r.root] = ""
+			contextIssues[r.root] = skillProblem{}
 		}
 	}
 	err := s.withProofs(event.Session, false, func(all proofs) bool {
@@ -168,11 +180,11 @@ func (s Store) checkSkills(ctx context.Context, event Event, needs requirements)
 			doc, err := skills.Find(r.root, r.name)
 			age := time.Since(p.Read)
 			maxAge, maxUses := r.settings.MaxAge.Duration, r.settings.MaxUses
-			var stale string
+			var problem skillProblem
 			if r.name == "argos" || r.name == "argos-reconcile" {
-				stale = contextIssues[r.root]
+				problem = contextIssues[r.root]
 			}
-			if stale == "" && err == nil && ok && p.Digest == doc.Digest && (!p.Compacted || r.settings.OnCompact == "off") &&
+			if problem.summary == "" && err == nil && ok && p.Digest == doc.Digest && (!p.Compacted || r.settings.OnCompact == "off") &&
 				age >= 0 && (maxAge == 0 || age < maxAge) && (maxUses == 0 || p.Uses < maxUses) {
 				if maxUses > 0 {
 					spend = append(spend, key)
@@ -183,21 +195,37 @@ func (s Store) checkSkills(ctx context.Context, event Event, needs requirements)
 				delete(all, key)
 				changed = true
 			}
-			reason := "Read the entire " + doc.Path + " with the Read tool in this session, then retry the action."
-			if err != nil {
-				reason = "Project skill " + r.name + " is missing or invalid. Run argos doctor and ask the user to restore the skill before retrying."
+			switch {
+			case problem.summary != "":
+				problem.summary = "Skill " + r.name + ": " + problem.summary
+			case err != nil:
+				problem = skillProblem{"Project skill " + r.name + " is missing or invalid.", "Run argos doctor and ask the user to restore the skill before retrying."}
+			default:
+				problem = skillProblem{"No current full read of " + doc.Path + " is recorded for this agent.",
+					"Read the entire " + doc.Path + " with the Read tool in this session before the next matching action."}
 			}
-			if stale != "" {
-				reason = stale
-			}
-			outcome := policy.Ask
+			issue := policy.Finding{Rule: "skill/" + r.rule.Name, Outcome: policy.Ask}
 			if r.settings.OnMissing == "deny" {
-				outcome = policy.Deny
+				issue.Outcome = policy.Deny
+				issue.Reason = problem.summary + " " + problem.guidance
+				issue.Detail = check.Clean(r.rule.Message)
 			} else {
-				reason += " The user can approve this action once without recording a read."
+				target := fmt.Sprintf("%s %q", r.action, brief(r.path))
+				if r.moreTargets {
+					target += " and access other targets"
+				}
+				issue.Reason = "The agent wants to " + target + ". " + problem.summary + " Approval covers only this action and does not count as a read."
+				// Antigravity has just one reason. Claude treats additionalContext
+				// as a system reminder, so never include project prose there.
+				if len(guidance) < 4 && event.Adapter != "antigravity" {
+					hint := issue.Rule + " (" + r.name + "): " + problem.guidance
+					if r.rule.Message != "" && (event.Adapter == "omp" || event.Adapter == "pi" || event.Adapter == "opencode") {
+						hint += fmt.Sprintf(" Project note: %q", brief(r.rule.Message))
+					}
+					guidance = append(guidance, hint)
+				}
 			}
-			issues = append(issues, policy.Finding{Outcome: outcome, Rule: "skill/" + r.rule.Name,
-				Reason: reason, Detail: check.Clean(r.rule.Message)})
+			issues = append(issues, issue)
 		}
 		if len(issues) != 0 {
 			return changed
@@ -210,9 +238,9 @@ func (s Store) checkSkills(ctx context.Context, event Event, needs requirements)
 		return len(spend) > 0
 	})
 	if err != nil {
-		return []policy.Finding{{Outcome: policy.Deny, Rule: "skill", Reason: "Cannot verify this session's skill reads. Ask the user to check the Argos state directory."}}
+		return []policy.Finding{{Outcome: policy.Deny, Rule: "skill", Reason: "Cannot verify this session's skill reads. Ask the user to check the Argos state directory."}}, nil
 	}
-	return issues
+	return issues, guidance
 }
 
 // A request, a tool name or a successful Skill status alone cannot identify

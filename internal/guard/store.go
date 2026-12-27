@@ -24,8 +24,10 @@ func (s Store) own() []string {
 		own = append(own, filepath.Join(dir, "argos"))
 	}
 	if home, err := os.UserHomeDir(); err == nil {
-		for _, agent := range []string{"claude", "omp", "pi"} {
-			own = append(own, filepath.Join(home, ConnectionFile(agent, true)))
+		for _, agent := range []string{"claude", "omp", "pi", "antigravity", "opencode"} {
+			if file := ConnectionFile(agent, true); file != "" {
+				own = append(own, filepath.Join(home, file))
+			}
 		}
 	}
 	return own
@@ -87,11 +89,6 @@ func (s Store) Set(p Permission) error {
 		all = append(all, p)
 	}
 	return save(s.permissions(), all)
-}
-
-func (s Store) allowed(project, rule string) (bool, error) {
-	all, err := s.Permissions()
-	return slices.ContainsFunc(all, func(p Permission) bool { return p.Project == project && p.Rule == rule }), err
 }
 
 // asked is what the last messages of a session say about changes.
@@ -160,19 +157,7 @@ func (s Store) stopped(id string) error {
 	return save(file, state)
 }
 
-func (s Store) readOnly(id, dir string) (bool, error) {
-	all, err := s.Permissions()
-	if err != nil {
-		return false, err
-	}
-	if real, err := filepath.EvalSymlinks(dir); err == nil {
-		dir = real
-	}
-	for _, p := range all {
-		if rel, err := filepath.Rel(p.Project, dir); p.Rule == ReadOnlyRule && err == nil && filepath.IsLocal(rel) {
-			return true, nil
-		}
-	}
+func (s Store) readOnly(id string) (bool, error) {
 	if id == "" {
 		return false, nil
 	}

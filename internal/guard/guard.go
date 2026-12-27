@@ -69,8 +69,33 @@ type createScope struct {
 	Folder string `json:"folder"`
 }
 
+func (e Event) isolated() bool { return e.Adapter == "antigravity" || e.Adapter == "opencode" }
+
+// Raw provider IDs are neither filenames nor public audit labels.
+func (e Event) actor() string {
+	return fmt.Sprintf("%.8x", sha256.Sum256([]byte(e.Adapter+"\x00"+e.Session+"\x00"+e.Agent)))
+}
+
 // Handle answers one event. An error means that the action was not verified.
 func Handle(ctx context.Context, store Store, event Event) (Answer, error) {
+	if event.isolated() {
+		if strings.TrimSpace(event.Session) == "" || strings.TrimSpace(event.Agent) == "" || !filepath.IsAbs(event.Cwd) ||
+			strings.ContainsRune(event.Session, 0) || strings.ContainsRune(event.Agent, 0) {
+			return Answer{}, errors.New("missing or invalid agent identity or workspace")
+		}
+		switch event.Name {
+		case "PreToolUse", "PostToolUse", "SessionStart", "SessionEnd", "UserPromptSubmit", "Stop":
+		case "ArgosApproval":
+			// Audit only. No answer, permission or skill read is derived from it.
+			if event.Adapter != "opencode" || event.CallID == "" ||
+				!slices.Contains([]string{"approved_once", "refused", "cancelled", "no_ui"}, event.Choice) {
+				return Answer{}, errors.New("invalid approval event")
+			}
+		default:
+			return Answer{}, errors.New("unsupported agent event")
+		}
+		event.Session = event.Adapter + "-" + digest([]byte(event.Session))
+	}
 	log := openLog(event)
 	answer, err := handle(ctx, store, event, &log)
 	if log.enabled() {
@@ -104,27 +129,64 @@ func handle(ctx context.Context, store Store, event Event, log *sessionLog) (Ans
 	if err != nil {
 		return Answer{}, err
 	}
-	if call.ReadOnly, err = store.readOnly(event.Session, event.Cwd); err != nil {
+	grants, err := store.Permissions()
+	if err != nil {
 		return Answer{}, err
+	}
+	if call.ReadOnly, err = store.readOnly(event.Session); err != nil {
+		return Answer{}, err
+	}
+	locked := func(path string) bool {
+		for _, p := range grants {
+			if p.Rule == ReadOnlyRule {
+				if rel, err := filepath.Rel(p.Project, path); err == nil && filepath.IsLocal(rel) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if !call.ReadOnly && len(grants) != 0 {
+		checkDir := func(dir string) bool {
+			if locked(dir) {
+				return true
+			}
+			real, err := filepath.EvalSymlinks(dir)
+			return err == nil && real != dir && locked(real)
+		}
+		call.ReadOnly = checkDir(event.Cwd) || call.Cwd != event.Cwd && checkDir(call.Cwd)
 	}
 	var required requirements
 	var creates []policy.Create
-	found := policy.Evaluate(ctx, call, policy.Rules{Own: store.own(), Project: func(root string) (*policy.Project, error) {
+	found := policy.Evaluate(ctx, call, policy.Rules{Own: store.own(), ReadOnly: locked, Project: func(root string) (*policy.Project, error) {
 		settings, err := log.settings(root)
 		if err != nil || settings == nil {
 			return nil, err
 		}
-		p, err := project(store, root, settings, &required)
-		if p != nil && root == event.Cwd {
+		p := project(grants, root, settings, &required)
+		if root == event.Cwd {
 			creates = p.Create
 		}
-		return p, err
+		return p, nil
 	}})
+	// These hosts can execute arbitrary code or delegate opaque operations.
+	// Never treat the absence of a recognized side effect as authorization.
+	if event.isolated() && (call.Tool == "unknown" || call.Tool == "codemode" || call.Tool == "eval") {
+		if call.ReadOnly {
+			found = append([]policy.Finding{{Rule: "read-only", Outcome: policy.Deny, Reason: "Cannot verify this operation in read-only mode."}}, found...)
+		} else if len(found) == 0 {
+			found = append(found, policy.Finding{Rule: "unverified", Outcome: policy.Ask, Reason: "Argos cannot verify the effects of this tool. Review the action before allowing it."})
+		}
+	}
+	var guidance []string
 	if len(required) > 0 && (len(found) == 0 || found[0].Outcome != policy.Deny) {
 		// An action may touch projects with different policies. A strict
 		// requirement still wins; a prompt must not hide other concerns.
-		for _, issue := range store.checkSkills(ctx, event, required) {
+		var issues []policy.Finding
+		issues, guidance = store.checkSkills(ctx, event, required)
+		for _, issue := range issues {
 			if issue.Outcome == policy.Deny {
+				guidance = nil
 				found = []policy.Finding{issue}
 				break
 			}
@@ -153,7 +215,12 @@ func handle(ctx context.Context, store Store, event Event, log *sessionLog) (Ans
 			reasons = append(reasons, reason)
 		}
 	}
-	reply := &Specific{Event: event.Name, Decision: string(strongest), Reason: strings.Join(reasons, "\n")}
+	// Claude sends additionalContext to the model, not to the permission
+	// dialog. The extension adapters use it only when blocking the call.
+	reply := &Specific{Event: event.Name, Decision: string(strongest), Reason: strings.Join(reasons, "\n"), Context: strings.Join(guidance, "\n")}
+	if event.isolated() {
+		reply.Reason += "\n" + event.Adapter + " agent " + event.actor()
+	}
 	// Only OMP can offer an in-memory grant. Never infer eligibility from
 	// the displayed reasons: they can be truncated or supplied by the project.
 	if event.Adapter == "omp" && strongest == policy.Ask && len(found) == 1 &&
@@ -208,25 +275,24 @@ func loadGuard(root string) (*config.Guard, error) {
 	return c.Guard, nil
 }
 
-func project(store Store, root string, settings *config.Guard, required *requirements) (*policy.Project, error) {
+func project(grants []Permission, root string, settings *config.Guard, required *requirements) *policy.Project {
 	p := &policy.Project{AllowScripts: settings.AllowScripts}
 	if s := settings.Skills; s != nil && s.Enabled {
 		p.SkillCheck = required.collect(root, s)
 	}
 	for _, r := range settings.Create {
-		allowed, err := store.allowed(root, "create/"+r.Name)
-		if err != nil {
-			return nil, err
-		}
+		allowed := slices.ContainsFunc(grants, func(p Permission) bool {
+			return p.Project == root && p.Rule == "create/"+r.Name
+		})
 		p.Create = append(p.Create, policy.Create{Name: r.Name, Files: r.FileSet, Message: r.Message, Allowed: allowed})
 	}
-	return p, nil
+	return p
 }
 
 // The script of the edit tool of Oh My Pi, and the patches of Codex and others.
 var edited = regexp.MustCompile(`(?m)^(?:@@` + `:open |\*\*\* (?:Add|Update|Delete) File: |\*\*\* Move to: )(.+)$`)
 
-// call understands the tools of Claude Code, Oh My Pi, Pi and Ciel.
+// call converts normalized tool inputs to paths and commands for the policy.
 func call(event Event) (policy.Call, error) {
 	c := policy.Call{Tool: strings.ToLower(event.Tool), Cwd: event.Cwd}
 	var in struct {
@@ -240,7 +306,7 @@ func call(event Event) (policy.Call, error) {
 	}
 	if len(event.Input) > 0 {
 		err := json.Unmarshal(event.Input, &in)
-		if strings.HasPrefix(c.Tool, "mcp__") {
+		if !event.isolated() && strings.HasPrefix(c.Tool, "mcp__") {
 			// Its arguments may have any shape.
 			if in.Path != "" {
 				c.Reads = []string{in.Path}
@@ -257,6 +323,25 @@ func call(event Event) (policy.Call, error) {
 			c.Cwd = filepath.Join(event.Cwd, in.Cwd)
 		}
 	}
+	if event.isolated() {
+		switch c.Tool {
+		case "read":
+			if in.Path == "" && in.File == "" {
+				return c, errors.New("missing read target")
+			}
+		case "bash", "shell":
+			if strings.TrimSpace(in.Command) == "" {
+				return c, errors.New("missing command")
+			}
+		case "write", "edit", "multiedit", "apply_patch", "skill", "grep", "glob", "ls", "find",
+			"eval", "codemode", "webfetch", "websearch", "todo", "todowrite", "ask", "askuserquestion", "wait", "task", "agent":
+		default:
+			c.Tool = "unknown"
+		}
+		if strings.Contains(in.Path, "://") || strings.Contains(in.File, "://") {
+			return c, errors.New("unsupported file address")
+		}
+	}
 	var files []string
 	for _, file := range []string{in.Path, in.File, in.Notebook} {
 		// Agents have addresses of their own, such as local://plan.md.
@@ -271,15 +356,29 @@ func call(event Event) (policy.Call, error) {
 		c.Code = in.Code
 	case "write", "edit", "multiedit", "notebookedit", "apply_patch", "ast_edit":
 		for _, m := range edited.FindAllStringSubmatch(in.Input, -1) {
-			if file := strings.Trim(strings.TrimSpace(m[1]), `"`); !strings.Contains(file, "://") {
+			file := strings.Trim(strings.TrimSpace(m[1]), `"`)
+			if event.isolated() {
+				if file == "" || strings.Contains(file, "://") {
+					return c, errors.New("invalid patch target")
+				}
+				if strings.HasPrefix(m[0], "*** Delete File: ") {
+					c.Deletes = append(c.Deletes, file)
+					continue
+				}
+				if strings.HasPrefix(m[0], "*** Move to: ") && len(files) > 0 {
+					c.Deletes = append(c.Deletes, files[len(files)-1])
+					files = files[:len(files)-1]
+				}
+			}
+			if !strings.Contains(file, "://") {
 				files = append(files, file)
 			}
 		}
 		c.Writes = files
-		if len(files) == 0 && !strings.Contains(in.Path+in.Input, "://") {
+		if len(files) == 0 && len(c.Deletes) == 0 && (event.isolated() || !strings.Contains(in.Path+in.Input, "://")) {
 			return c, fmt.Errorf("%s does not say which file it changes", event.Tool)
 		}
-		if len(files) == 0 {
+		if len(files) == 0 && len(c.Deletes) == 0 {
 			c.Tool = "read"
 		}
 	case "read", "grep", "glob", "ls", "find":

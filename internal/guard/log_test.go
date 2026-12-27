@@ -42,6 +42,46 @@ func TestLogFollowsSessionProjectNotToolTarget(t *testing.T) {
 	}
 }
 
+func TestIsolatedAuditCorrelatesAgentsWithoutProviderIDs(t *testing.T) {
+	root := skillProject(t, logRules)
+	store := Store{Dir: t.TempDir()}
+	for _, adapter := range []string{"antigravity", "opencode"} {
+		e := Event{Adapter: adapter, Session: "private-session", Scope: "project", Audit: true, Cwd: root,
+			Tool: "read", CallID: "private-call", Input: json.RawMessage(`{"path":"private-file"}`)}
+		for _, actor := range []string{"private-parent", "private-child"} {
+			e.Agent, e.Name = actor, "PreToolUse"
+			expectGuard(t, store, e, "")
+			e.Name = "PostToolUse"
+			expectGuard(t, store, e, "")
+		}
+		files, err := filepath.Glob(filepath.Join(root, ".argos/logs", adapter, "*.jsonl"))
+		if err != nil || len(files) != 1 {
+			t.Fatalf("expected one %s audit file: %v %v", adapter, files, err)
+		}
+		data, err := os.ReadFile(files[0])
+		if err != nil || bytes.Contains(data, []byte("private-")) || bytes.Contains([]byte(files[0]), []byte("private-session")) {
+			t.Fatalf("unexpected audit data: %s %v", data, err)
+		}
+		var records [6]logEntry
+		lines := bytes.Split(bytes.TrimSpace(data), []byte{'\n'})
+		if len(lines) != len(records) {
+			t.Fatalf("incomplete audit: %s", data)
+		}
+		for i, line := range lines {
+			if err := json.Unmarshal(line, &records[i]); err != nil {
+				t.Fatal(err)
+			}
+			entry, first := records[i], records[i-i%3]
+			if entry.Actor == "" || entry.Scope != "project" || entry.Actor != first.Actor || entry.Call == "" || entry.Call != first.Call {
+				t.Fatalf("lost correlation: %s", data)
+			}
+		}
+		if records[0].Actor == records[3].Actor || records[0].Call == records[3].Call {
+			t.Fatalf("merged actions across agents: %s", data)
+		}
+	}
+}
+
 func TestLogSessionTraversal(t *testing.T) {
 	root := skillProject(t, logRules)
 	store := Store{Dir: t.TempDir()}
