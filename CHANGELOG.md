@@ -4,7 +4,7 @@ Changes that affect people who use Argos. The format follows [Keep a Changelog](
 
 ## [Unreleased]
 
-First version (0.1.0), pending npm publication.
+## [0.1.0] - 2026-12-27
 
 ### Added
 
