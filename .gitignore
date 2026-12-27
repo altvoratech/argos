@@ -4,6 +4,7 @@
 node_modules/
 
 # Generated for this checkout, not shared project policy.
+/.argos/logs/
 /.agents/skills/argos/SKILL.md
 /.agents/skills/argos/references/
 /.agents/skills/argos-reconcile/SKILL.md
