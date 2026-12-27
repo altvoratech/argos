@@ -211,6 +211,9 @@ func (i *inspection) named(cwd, name, action string) {
 		return
 	}
 	path, err := canonical(cwd, name)
+	if action == "write" && err == nil && i.logPath(path, true) {
+		return
+	}
 	if action == "read" && err == nil && secretPath(path) {
 		i.add(Deny, "secret", "This file holds secrets, and what is read goes to the model.", name, path)
 		return

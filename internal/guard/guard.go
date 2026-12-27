@@ -34,6 +34,9 @@ type Event struct {
 	Result  json.RawMessage `json:"tool_response"`
 	Failed  bool            `json:"is_error"`
 	Prompt  string          `json:"prompt"`
+	Audit   bool            `json:"argos_log"`
+	CallID  string          `json:"argos_call"`
+	Choice  string          `json:"argos_choice"`
 }
 
 // Label identifies the connection, independently of where its rules live.
@@ -56,6 +59,8 @@ type Specific struct {
 	Reason   string       `json:"permissionDecisionReason,omitempty"`
 	Context  string       `json:"additionalContext,omitempty"`
 	Create   *createScope `json:"argosCreate,omitempty"`
+	LogCall  string       `json:"argosLogCall,omitempty"`
+	LogError bool         `json:"argosLogError,omitempty"`
 }
 
 type createScope struct {
@@ -66,6 +71,15 @@ type createScope struct {
 
 // Handle answers one event. An error means that the action was not verified.
 func Handle(ctx context.Context, store Store, event Event) (Answer, error) {
+	log := openLog(event)
+	answer, err := handle(ctx, store, event, &log)
+	if log.enabled() {
+		log.record(event, &answer, err)
+	}
+	return answer, err
+}
+
+func handle(ctx context.Context, store Store, event Event, log *sessionLog) (Answer, error) {
 	switch event.Name {
 	case "UserPromptSubmit":
 		active, err := store.prompt(event.Session, event.Prompt)
@@ -96,7 +110,11 @@ func Handle(ctx context.Context, store Store, event Event) (Answer, error) {
 	var required requirements
 	var creates []policy.Create
 	found := policy.Evaluate(ctx, call, policy.Rules{Own: store.own(), Project: func(root string) (*policy.Project, error) {
-		p, err := project(store, root, &required)
+		settings, err := log.settings(root)
+		if err != nil || settings == nil {
+			return nil, err
+		}
+		p, err := project(store, root, settings, &required)
 		if p != nil && root == event.Cwd {
 			creates = p.Create
 		}
@@ -123,6 +141,9 @@ func Handle(ctx context.Context, store Store, event Event) (Answer, error) {
 	for _, f := range found {
 		if f.Outcome != strongest || len(reasons) == 4 {
 			break
+		}
+		if log.enabled() && !slices.Contains(log.rules, f.Rule) {
+			log.rules = append(log.rules, f.Rule)
 		}
 		reason := fmt.Sprintf("%s (%s): %s", label, f.Rule, check.Clean(f.Reason))
 		if f.Detail != "" {
@@ -171,23 +192,28 @@ func brief(text string) string {
 	return string(runes)
 }
 
-func project(store Store, root string, required *requirements) (*policy.Project, error) {
+func loadGuard(root string) (*config.Guard, error) {
 	file := filepath.Join(root, config.FileName)
-	if _, err := os.Stat(file); errors.Is(err, os.ErrNotExist) {
+	if info, err := os.Stat(file); errors.Is(err, os.ErrNotExist) {
 		return nil, nil
+	} else if err != nil {
+		return nil, err
+	} else if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", file)
 	}
 	c, err := config.Load(file)
 	if err != nil {
 		return nil, err
 	}
-	if c.Guard == nil {
-		return nil, nil
-	}
-	p := &policy.Project{AllowScripts: c.Guard.AllowScripts}
-	if s := c.Guard.Skills; s != nil && s.Enabled {
+	return c.Guard, nil
+}
+
+func project(store Store, root string, settings *config.Guard, required *requirements) (*policy.Project, error) {
+	p := &policy.Project{AllowScripts: settings.AllowScripts}
+	if s := settings.Skills; s != nil && s.Enabled {
 		p.SkillCheck = required.collect(root, s)
 	}
-	for _, r := range c.Guard.Create {
+	for _, r := range settings.Create {
 		allowed, err := store.allowed(root, "create/"+r.Name)
 		if err != nil {
 			return nil, err

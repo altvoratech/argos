@@ -14,6 +14,8 @@ type Answer = {
 		permissionDecision?: "deny" | "ask";
 		permissionDecisionReason?: string;
 		argosCreate?: { id: string; rule: string; folder: string };
+		argosLogCall?: string;
+		argosLogError?: boolean;
 	};
 };
 
@@ -54,7 +56,17 @@ function session(ctx: ExtensionContext): string {
 }
 
 function actor(ctx: ExtensionContext) {
-	return { session_id: session(ctx), agent_id: ctx.agent?.id, cwd: ctx.cwd };
+	return { session_id: session(ctx), agent_id: ctx.agent?.id, cwd: ctx.cwd, argos_adapter: "omp", argos_log: true };
+}
+
+// Two installed scopes can receive the same lifecycle event. Both still
+// enforce policy, but only the first submits the event for logging.
+const logDispatch = Symbol.for("argos.omp.log.v1");
+const logged = (globalThis as typeof globalThis & { [logDispatch]?: WeakSet<object> })[logDispatch] ??= new WeakSet();
+function lifecycle(event: object, ctx: ExtensionContext) {
+	const first = !logged.has(event);
+	logged.add(event);
+	return { ...actor(ctx), argos_log: first };
 }
 
 function successfulRead(event: ToolResultEvent): event is ReadToolResultEvent {
@@ -93,22 +105,40 @@ export default function (pi: ExtensionAPI) {
 	// A provider can reuse call IDs. Match the actor and payload too, and
 	// forget the decision as soon as the call starts executing.
 	const calls = new Map<string, { digest: string; result: Promise<Verdict> }>();
+	const logCalls = new Map<string, string>();
+	let warned = false;
+	function logWarning(ctx: ExtensionContext) {
+		if (warned) return;
+		warned = true;
+		const message = `${origin}: Could not record an OMP session event. Check .argos/logs/omp permissions.`;
+		if (ctx.hasUI && ctx.ui.notify) ctx.ui.notify(message, "warning");
+		else console.error(message);
+	}
 	let grants = new Set<string>();
 	let dialogs = Promise.resolve();
 	let sequence = 0;
 	function reset() {
 		calls.clear();
+		logCalls.clear();
+		warned = false;
 		grants = new Set();
 	}
 	function callKey(ctx: ExtensionContext, id: string) {
 		return JSON.stringify([ctx.sessionManager.getSessionId(), ctx.agent?.kind, ctx.agent?.id, id]);
 	}
-	pi.on("session_switch", reset);
+	pi.on("session_start", async (event, ctx) => {
+		if (ctx.agent?.kind === "main") await say(ctx, { hook_event_name: "SessionStart", ...lifecycle(event, ctx) });
+	});
+	pi.on("session_switch", async (event, ctx) => {
+		reset();
+		if (ctx.agent?.kind === "main") await say(ctx, { hook_event_name: "SessionStart", ...lifecycle(event, ctx) });
+	});
 	pi.on("session_clear", reset);
 	pi.on("tool_execution_start", (event, ctx) => { calls.delete(callKey(ctx, event.toolCallId)); });
 	const say = async (ctx: ExtensionContext, event: object) => {
 		try {
-			await argos(event);
+			const answer = await argos(event);
+			if (answer.hookSpecificOutput?.argosLogError) logWarning(ctx);
 			return true;
 		} catch (error) {
 			const message = `${origin}: ${(error as Error).message}`;
@@ -120,11 +150,11 @@ export default function (pi: ExtensionAPI) {
 	// The text as the user typed it. Only a run without a terminal lacks this event.
 	pi.on("input", async (event, ctx) => {
 		calls.clear();
-		await say(ctx, { hook_event_name: "UserPromptSubmit", ...actor(ctx), prompt: event.text });
+		await say(ctx, { hook_event_name: "UserPromptSubmit", ...lifecycle(event, ctx), prompt: event.text });
 	});
 	pi.on("before_agent_start", async (event, ctx) => {
 		if (ctx.agent?.kind === "main" && !ctx.hasUI) {
-			await say(ctx, { hook_event_name: "UserPromptSubmit", ...actor(ctx), prompt: event.prompt });
+			await say(ctx, { hook_event_name: "UserPromptSubmit", ...lifecycle(event, ctx), prompt: event.prompt });
 		}
 	});
 	pi.on("agent_end", async (_event, ctx) => {
@@ -132,10 +162,14 @@ export default function (pi: ExtensionAPI) {
 		if (ctx.agent?.kind === "main") await say(ctx, { hook_event_name: "Stop", ...actor(ctx) });
 	});
 	pi.on("tool_result", async (event, ctx) => {
-		calls.delete(callKey(ctx, event.toolCallId));
-		if (!successfulRead(event)) return;
-		const read = skillRead(event);
-		if (read) await say(ctx, { hook_event_name: "PostToolUse", ...actor(ctx), ...read });
+		const key = callKey(ctx, event.toolCallId);
+		calls.delete(key);
+		const id = logCalls.get(key);
+		logCalls.delete(key);
+		const read = successfulRead(event) ? skillRead(event) : undefined;
+		if (id || read) await say(ctx, {
+			hook_event_name: "PostToolUse", ...actor(ctx), ...read, argos_call: id, is_error: event.isError,
+		});
 	});
 
 	// A lost read cannot grant access. A lost compaction could keep stale access,
@@ -144,14 +178,14 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_compact", async (_event, ctx) => {
 		reset();
 		const id = ctx.sessionManager.getSessionId();
-		const event = { hook_event_name: "SessionStart", ...actor(ctx), source: "compact" };
+		const event = { hook_event_name: "SessionStart", ...lifecycle(_event, ctx), source: "compact" };
 		pending.set(id, event);
 		if (await say(ctx, event)) pending.delete(id);
 	});
 	pi.on("session_shutdown", async (_event, ctx) => {
 		reset();
 		pending.delete(ctx.sessionManager.getSessionId());
-		if (ctx.agent?.kind === "main") await say(ctx, { hook_event_name: "SessionEnd", session_id: session(ctx) });
+		if (ctx.agent?.kind === "main") await say(ctx, { hook_event_name: "SessionEnd", ...lifecycle(_event, ctx) });
 	});
 	async function inspect(event: ToolCallEvent, ctx: ExtensionContext, payload: string): Promise<Verdict> {
 		const current = grants;
@@ -161,12 +195,31 @@ export default function (pi: ExtensionAPI) {
 			await argos(compact);
 			pending.delete(id);
 		}
+		const whoCalled = actor(ctx);
+		const key = callKey(ctx, event.toolCallId);
 		const answer = await argos(payload);
-		const { permissionDecision: decision, permissionDecisionReason: reason = `${origin}: Refused`, argosCreate } =
-			answer.hookSpecificOutput ?? {};
-		if (!decision) return;
+		const { permissionDecision: decision, permissionDecisionReason: reason = `${origin}: Refused`,
+			argosCreate, argosLogCall, argosLogError } = answer.hookSpecificOutput ?? {};
+		if (argosLogError) logWarning(ctx);
+		function allow() {
+			if (argosLogCall) logCalls.set(key, argosLogCall);
+			return undefined;
+		}
+		async function record(choice: string) {
+			if (!argosLogCall) return;
+			try {
+				const logged = await argos({ hook_event_name: "ArgosApproval", ...whoCalled, argos_call: argosLogCall, argos_choice: choice });
+				if (logged.hookSpecificOutput?.argosLogError) logWarning(ctx);
+			} catch {
+				logWarning(ctx);
+			}
+		}
+		if (!decision) return allow();
 		if (decision !== "ask") return { block: true, reason };
-		if (!ctx.hasUI) return { block: true, reason: `${reason}\nThere is nobody to ask. Do not try another way.` };
+		if (!ctx.hasUI) {
+			await record("no_ui");
+			return { block: true, reason: `${reason}\nThere is nobody to ask. Do not try another way.` };
+		}
 
 		// Keep parallel calls from replacing each other's dialogs. Only the
 		// guard can identify a single, scoped creation after checking all rules.
@@ -176,7 +229,13 @@ export default function (pi: ExtensionAPI) {
 			if (current !== grants || id !== ctx.sessionManager.getSessionId()) {
 				return { block: true, reason: `${origin}: The session changed before approval.` };
 			}
-			if (grant && current.has(grant)) return;
+			if (grant && current.has(grant)) {
+				await record("reused");
+				if (current !== grants || id !== ctx.sessionManager.getSessionId()) {
+					return { block: true, reason: `${origin}: The session changed during approval.` };
+				}
+				return allow();
+			}
 			const tool = event.toolName.replace(/[^a-zA-Z0-9_.-]/g, "?").slice(0, 64);
 			const language = event.toolName === "eval" ? event.input.language : undefined;
 			const label = language === "py" ? " (Python)" : language === "js" ? " (JavaScript)" : "";
@@ -188,13 +247,15 @@ export default function (pi: ExtensionAPI) {
 			// Enter, Esc, and an unrecognized answer must never grant access.
 			const choice = await ctx.ui.select(`${title}\n${reason}\n${limit}\nAllow this action?`,
 				scope ? ["No", once, remember] : ["No", once]);
+			await record(choice === once ? "approved_once" : grant && choice === remember ? "approved_session"
+				: choice === "No" ? "refused" : "cancelled");
 			if (current !== grants || id !== ctx.sessionManager.getSessionId()) {
 				return { block: true, reason: `${origin}: The session changed during approval.` };
 			}
-			if (choice === once) return;
+			if (choice === once) return allow();
 			if (grant && choice === remember) {
 				current.add(grant);
-				return;
+				return allow();
 			}
 			return { block: true, reason: `${reason}\nThe user refused. Do not try another way.` };
 		};
@@ -205,7 +266,7 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("tool_call", (event, ctx) => {
 		const payload = JSON.stringify({
-			hook_event_name: "PreToolUse", argos_adapter: "omp", ...actor(ctx),
+			hook_event_name: "PreToolUse", ...actor(ctx),
 			tool_name: event.toolName, tool_input: event.input,
 		});
 		const key = event.toolCallId && callKey(ctx, event.toolCallId);

@@ -244,6 +244,9 @@ func runValidate(flags *flag.FlagSet, args []string) error {
 		names = append(names, verify.Names(*c.Verify)...)
 	}
 	if c.Guard != nil {
+		if c.Guard.Log.Enabled {
+			names = append(names, "guard.log")
+		}
 		for _, r := range c.Guard.Create {
 			names = append(names, "guard.create/"+r.Name)
 		}

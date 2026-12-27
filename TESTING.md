@@ -101,6 +101,8 @@ Run `go test -race ./internal/guard ./internal/policy ./internal/cli` and the No
 
 In a disposable Git project with the previous OMP extension, run `argos update` with the same installation. Decline the update, then repeat and confirm. An edited extension must stop the update. Restart OMP. Use the [creation rule](docs/usage.md#guard) and request two new files in `src/services/` and one in a subfolder. A session approval covers only the first directory. Compare two distinct script prompts: the numbers and detected effects should identify them without displaying code. Do not count OMP's own prompts as Argos decisions.
 
+For the optional OMP session log, run `go test -race ./internal/guard ./internal/policy` and the Node 24 npm smoke test. In a disposable checkout with one updated OMP connection, enable `[guard.log]` in `argos.toml`. Follow `.argos/logs/omp/<session-id>.jsonl` with `tail -f`. Approve one creation, refuse another, cancel a third, and request a read of an empty `.env`. Check that the choices differ, the denial names `secret`, and no input or output text appears. Disable logging, repeat the denial and confirm the file stays unchanged. Re-enable and resume: new lines must append without restoring permission. `git check-ignore` should match the log.
+
 ### Project skills
 
 Run `go test -race ./internal/skills ./internal/config ./internal/policy ./internal/guard ./internal/cli` for guide ownership, local discovery, rule validation, shell targets and the read lifecycle. The hook tests use local documents and event payloads, not a paid model.

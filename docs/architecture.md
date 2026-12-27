@@ -80,6 +80,8 @@ OMP keeps pending decisions and session approvals in the extension, never in `.g
 
 `internal/skills` generates the project guide and resolves local skill documents. With skill requirements enabled, the policy collects prerequisites across all explicit file targets of one tool call. A successful post-tool result must match the current document; line endings and a final newline may differ. Session state records a document digest, read time, use count and compaction status, keyed by project, agent identity and skill. It does not retain the document or a history of actions. Concurrent hooks serialize updates, and session end removes the evidence. A hook is not a sandbox or proof that the model understood the instructions.
 
+For optional OMP logging, the project that opened the session owns the log, even when tools target another repository. Argos assigns a fresh call ID at preflight. The adapter uses it to report a dialog choice and a result separately; neither one is inferred from the other. Each hook checks the project setting again. Log files are never read to decide access.
+
 ## Distribution
 
 `npm/build.sh` cross-compiles without cgo. `npm/pack.mjs` builds a package per platform and a launcher with exact optional dependencies. npm selects the native binary without an installation script. The launcher passes through input, output, signals and exit codes. A launch failure is unknown (3), not a warning.

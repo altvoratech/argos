@@ -237,6 +237,9 @@ func scratch(path, root string) bool {
 
 // own protects what keeps the guard working.
 func (i *inspection) own(path string, deleting bool) bool {
+	if i.logPath(path, deleting) {
+		return true
+	}
 	for _, own := range i.rules.Own {
 		real, err := canonical("/", own)
 		if err != nil {
@@ -248,6 +251,16 @@ func (i *inspection) own(path string, deleting bool) bool {
 			i.add(Deny, "self-defense", "Only the user changes what Argos uses to protect the project.", path, path)
 			return true
 		}
+	}
+	return false
+}
+
+// Logs remain protected even after logging is switched off.
+func (i *inspection) logPath(path string, deleting bool) bool {
+	if strings.Contains(filepath.ToSlash(path)+"/", "/.argos/logs/") ||
+		deleting && filepath.Base(path) == ".argos" {
+		i.add(Deny, "self-defense", "Only the user changes Argos session logs.", path, path)
+		return true
 	}
 	return false
 }

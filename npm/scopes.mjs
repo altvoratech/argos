@@ -1,6 +1,6 @@
 // Run by smoke.mjs with the two installed extensions in a disposable checkout.
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 
 const [, , agent, projectURL, globalURL] = process.argv;
 async function load(url) {
@@ -22,6 +22,8 @@ const ctx = {
   } },
 };
 writeFileSync("argos.toml", `version = 1
+[guard.log]
+enabled = true
 [[guard.create]]
 name = "review"
 files = ["protected/**"]
@@ -30,6 +32,12 @@ const event = { toolCallId: "one", toolName: "write", input: { path: "protected/
 assert.deepEqual(await Promise.all([global.tool_call(event, ctx), project.tool_call(event, ctx)]), [undefined, undefined]);
 assert.equal(prompts.length, 1);
 assert.match(prompts[0], /Argos \[global\] \(create\/review\)/);
+if (agent === "omp") {
+  const result = { ...event, isError: false };
+  for (const hook of [global, project]) await hook.tool_result(result, ctx);
+  const entries = readFileSync(".argos/logs/omp/scopes.jsonl", "utf8").trim().split("\n").map(line => JSON.parse(line));
+  assert.deepEqual(entries.map(e => e.event), ["tool_call", "policy", "approval", "tool_result"]);
+}
 
 // Reused provider ID, even with the same object, is a new action after execution.
 for (const hook of [project, global]) await hook.tool_execution_start(event, ctx);

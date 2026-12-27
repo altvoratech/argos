@@ -123,6 +123,7 @@ func TestCommands(t *testing.T) {
 			"cat ~/.ssh/id_ed25519", "source .env", "bash -c 'cat .env'",
 		},
 		"deny self-defense": {
+			"echo x > .argos/logs/omp/a.jsonl", "rm -rf .argos", "rm -rf .argos/logs", "mv .argos/logs other",
 			"echo x > link", "rm -rf " + state, "echo x > " + state + "/permissions.json", "argos allow create/services",
 			"npx argos allow create/services", "bash -c 'argos readonly off'", "env -u CLAUDECODE argos allow x",
 			"python3 -c \"p='" + state + "/permissions.json'; open(p,'w')\"",

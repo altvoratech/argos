@@ -27,6 +27,9 @@ version = 1
 # files = ["src/services/**"]
 # message = "Reuse a service that exists."
 
+# [guard.log]
+# enabled = true             # OMP only: .argos/logs/omp/<session>.jsonl
+
 # [guard.skills]
 # enabled = true
 # on_missing = "ask"          # Ask you for this action, or "deny" until read.

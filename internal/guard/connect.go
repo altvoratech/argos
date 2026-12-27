@@ -148,7 +148,9 @@ func previousExtension(agent string, old []byte, command string) bool {
 		return false
 	}
 	switch digest([]byte(before + `"ARGOS_PATH"` + after)) {
-	case "6de31796d01af06013cb53994a3961f8dde191236af68bc831295a1571f5a291",
+	case "d589f7def519626113f41d4d998e86314e25ec7b418d77963effdbe3652114e7",
+		"2c2e61a78a46a0b4ee760c76a688ba361d9f92ff798ce2afe3e962cff19374dd",
+		"6de31796d01af06013cb53994a3961f8dde191236af68bc831295a1571f5a291",
 		"1922dea7f9f33d2a8e58a4cbf2e2f23f27dae97a7cc700de9a0119bebfd09736":
 		return agent == "omp"
 	case "ef0d0c18fd8d547cc87d0b2af0c43fddaaf33eb7730429140a0db89ecc6bf9ae":

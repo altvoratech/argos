@@ -431,6 +431,30 @@ files = ["src/services/**"]
 message = "Reuse a service that exists."
 ```
 
+### `[guard.log]` (Oh My Pi only)
+
+To follow a session live, update the OMP extension with `argos update` (project) or `argos update --user` (user), then restart OMP. In the **Git root** of the project where you open OMP, add this to `argos.toml`:
+
+```toml
+[guard.log]
+enabled = true
+```
+
+Logging is off by default. Set `enabled = false` or remove the section to stop recording. The next event uses the saved configuration without restarting OMP. Old lines stay on disk. Enabling it mid-session records only new actions. Resuming the same session appends to the same file.
+
+```sh
+ls -t .argos/logs/omp/
+tail -f ".argos/logs/omp/<session-id>.jsonl"
+```
+
+Replace `<session-id>` with the OMP session ID. Each line has a UTC `time` and `event`. `session_start`, `prompt`, `compaction` and `session_end` mark events delivered by OMP. A `prompt` does not include your words. Match `tool_call`, `policy`, `approval` and `tool_result` by `call`, even for parallel tools.
+
+- `policy` records `allow`, `ask` or `deny` and the applicable rule names. `allow` is not evidence that OMP ran the tool.
+- `approval` distinguishes `approved_once`, `approved_session`, `reused`, `refused`, `cancelled` and `no_ui`. These are Argos dialogs only. History never grants permission.
+- `tool_result` records `ok` or `error` when OMP reports a result. A blocked call, interrupted session or change to the setting can leave a call without a result.
+
+Argos creates an ignored directory and private files (mode `0600`). It records tool names, not arguments, paths, commands, messages or output. Connected agents cannot directly edit or remove the logs. They are not a tamper-proof audit trail. A write failure warns without changing the policy decision. No watcher or database is needed.
+
 ### `[guard.skills]`
 
 Optional, independent of guide generation. Put the rules in the **Git root's** `argos.toml` and [connect the agent](#argos-connect). For example, require a local database guide before changing the schema:
@@ -667,7 +691,7 @@ Each Argos prompt shows a number, the agent, the tool and the reasons for asking
 
 - **No** (default) or cancelling blocks the action. **Yes, only this time** applies to this call alone.
 - **Yes, for this session** is offered only for a direct `write` by the main agent at the Git root when a single `guard.create` rule is the only reason to ask. It covers new files matching that rule directly in the displayed directory, not subdirectories, other agents, scripts or missing skill reads. Every new action is still checked. A changed rule does not inherit the approval.
-- The choice lives only in memory. Compaction, clearing or switching the session, shutdown and restart discard it. For a project-wide time limit instead, run `argos allow create/services --for 1h` yourself in a separate terminal. Claude Code uses its own approval UI.
+- The permission lives only in memory, even when [session logging](#guardlog-oh-my-pi-only) is enabled. Compaction, clearing or switching the session, shutdown and restart discard it. For a project-wide time limit instead, run `argos allow create/services --for 1h` yourself in a separate terminal. Claude Code uses its own approval UI.
 
 **What it does not cover.** Argos reads commands before they run and does not isolate them. A program already in Git, a script of `package.json` or a build may do anything. A program that hides its paths may go unnoticed, and somebody determined to pretend to be you can. For a real barrier, use a sandbox of the system. Programs outside of a connected agent are not seen.
 

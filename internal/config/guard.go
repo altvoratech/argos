@@ -12,6 +12,9 @@ type Guard struct {
 	AllowScripts bool     `toml:"allow_scripts"`
 	Create       []Create `toml:"create"`
 	Skills       *Skills  `toml:"skills"`
+	Log          struct {
+		Enabled bool `toml:"enabled"`
+	} `toml:"log"`
 }
 
 // Create protects folders in which new files need the permission of the user.
