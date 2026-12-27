@@ -7,6 +7,12 @@
   Você define as regras. O Argos confere commits, pushes e ações dos agentes conectados.
 </p>
 
+<p align="center">
+  Criado por <a href="https://github.com/Genildocs">Genildo Cerqueira</a> ·
+  Um projeto da <a href="https://github.com/altvoratech">Altvoratech</a> ·
+  Conheça também o <a href="https://github.com/altvoratech/souei">Souei</a>
+</p>
+
 <p align="center"><a href="README.md">English</a> · <strong>Português</strong></p>
 
 <p align="center">

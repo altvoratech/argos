@@ -7,6 +7,12 @@
   You define the rules. Argos checks commits, pushes and actions by connected agents.
 </p>
 
+<p align="center">
+  Created by <a href="https://github.com/Genildocs">Genildo Cerqueira</a> ·
+  An <a href="https://github.com/altvoratech">Altvoratech</a> project ·
+  Also by Altvoratech: <a href="https://github.com/altvoratech/souei">Souei</a>
+</p>
+
 <p align="center"><strong>English</strong> · <a href="README.pt-BR.md">Português</a></p>
 
 <p align="center">

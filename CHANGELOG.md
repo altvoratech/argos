@@ -9,6 +9,7 @@ Changes that affect people who use Argos. The format follows [Keep a Changelog](
 ### Changed
 
 - Clarified that Argos is an independent CLI, not a coding agent. The guides credit the integration projects and distinguish project checks from the monitoring and session tools that already ship with Argos.
+- Credited Genildo Cerqueira as the creator in all three npm packages. Both guides link to his profile, Altvoratech and Souei.
 
 ## [0.1.0] - 2026-12-27
 

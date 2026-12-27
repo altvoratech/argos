@@ -157,6 +157,8 @@ These commands do not publish. The packer checks the target, executable permissi
 
 CI tests Linux x64 and arm64 with Node.js 24, plus Linux x64 with Node.js 18. On Node 24 the smoke test also connects a native Argos binary in a checkout with no `package.json` or `node_modules`. The extension must refuse a secret read with an empty `PATH`, not merely fail to launch. Use a real agent session to check its loader and prompts; the smoke test exercises the generated commands and the extension's tool handler, not those applications.
 
+Before publishing, check the manifest inside each of the three tarballs for the same author and profile URL. The launcher's packaged README should link to the creator, Altvoratech and Souei without relying on relative paths.
+
 ### Releasing to npm
 
 Only the owner authorizes publication. Do not push a `v*` tag as a test.

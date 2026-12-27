@@ -18,7 +18,7 @@ if (!source || !output || process.argv.length !== (complete ? 5 : 4)) {
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const main = JSON.parse(readFileSync(join(root, "npm/argos/package.json"), "utf8"));
 const targets = JSON.parse(readFileSync(join(root, "npm/targets.json"), "utf8"));
-const { version, license, homepage, bugs, repository, publishConfig } = main;
+const { version, author, license, homepage, bugs, repository, publishConfig } = main;
 const release = /^\d+\.\d+\.\d+(?:-[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*)?$/;
 assert.match(version, release, "invalid npm version");
 assert.deepEqual(targets, main.os.flatMap((os) => main.cpu.map((cpu) => `${os}-${cpu}`)), "npm targets and manifest disagree");
@@ -101,7 +101,7 @@ function pack() {
     assert(lstatSync(binary).isFile(), `expected a regular file: ${binary}`);
     const notices = thirdParty(target, binary, toolchain, licenses);
     artifacts.push(archive({
-      name, version, description: `Argos binary for ${target}.`, license, homepage, bugs, repository,
+      name, version, description: `Argos binary for ${target}.`, author, license, homepage, bugs, repository,
       os: [os], cpu: [cpu], files: ["bin", "THIRD_PARTY_NOTICES"], publishConfig,
       // Yarn PnP runs packages from archives, where a binary cannot execute.
       preferUnplugged: true,
