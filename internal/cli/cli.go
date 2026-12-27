@@ -61,13 +61,13 @@ func Run(args []string) error {
 			return showHelp(args[:2])
 		}
 	}
-	if len(args) == 2 && (args[0] == "update" || args[0] == "init") && args[1] == "help" {
+	if len(args) == 2 && (args[0] == "update" || args[0] == "init" || args[0] == "rules") && helpWord(args[1]) {
 		return showHelp(args[:1])
 	}
 	command, ok := map[string]func(*flag.FlagSet, []string) error{
 		"init": runInit, "validate": runValidate, "doctor": runDoctor, "check": runCheck, "watch": runWatch, "episodes": runEpisodes,
 		"verify": runVerify, "impact": runImpact, "context": runContext, "requests": runRequests,
-		"skill": runSkill, "docs": runDocs, "update": runUpdate, "setup": runSetup, "uninstall": runUninstall,
+		"skill": runSkill, "docs": runDocs, "rules": runRules, "update": runUpdate, "setup": runSetup, "uninstall": runUninstall,
 		"guard": runGuard, "allow": runAllow, "readonly": runReadOnly, "connect": runConnect, "judge": runJudge,
 	}[args[0]]
 	if !ok {

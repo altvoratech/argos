@@ -8,6 +8,10 @@ First version (0.1.0), pending npm publication.
 
 ### Added
 
+- `argos project rules` (and `argos rules`) suggests missing `verify.root`, `verify.required`, `verify.links`, `verify.structure`, `verify.together`, `verify.same_keys`, `verify.command` and `guard.skills.require` rules from tracked files, manifests, locale folders, installed skills and Souei availability. Read-only by default, with `--toml`, `--json` and interactive human-confirmed `--apply` (with private backup for `argos project restore ID`).
+- `argos project` now also scopes `allow`, `readonly`, `context`, `requests` and `judge` (keeping `judge --project`) to the current checkout.
+- `argos project` status now reports project agent hook freshness, Git hooks, CI workflow readiness, Souei availability and available rule suggestion counts. `argos project update` also notifies when project agent hooks need `argos project update --hooks`.
+
 - `argos project` shows local rules, skill requirements and active hook scopes. `argos user` manages account integrations separately.
 - `argos project update` reviews rule scopes, archives selected project skills and refreshes guides in one confirmed change. Undo with `argos project restore ID`. Project documentation scans now skip installed skill manuals and versioned wiki output.
 
@@ -47,6 +51,10 @@ First version (0.1.0), pending npm publication.
 
 ### Changed
 
+- Interactive selection and confirmation prompts (`argos project rules --apply`, `argos project update`, and human-confirmed actions) now show explicit defaults, examples, and cancellation instructions; `--apply` also omits redundant mode hints. Empty confirmation returns `cancelled; no changes made` instead of `not confirmed`, and a mismatched word names the expected word.
+- `argos project doctor` now inspects the current checkout only and never falls back to `~/.config/argos/argos.toml`, reporting a missing project config while still inspecting Git and agent hooks. Plain `argos doctor` labels a user monitoring fallback explicitly, and `argos doctor --user` notes a separate monitoring configuration when present. Project and plain `doctor` report outdated project agent hooks.
+- `argos setup souei` and `argos project` now report whether Souei is detected in the project, including broken local installations.
+
 - `argos init` now starts with project checks only. `argos init --user` creates a separate monitoring configuration with the root disk enabled. Neither command rewrites existing configurations.
 
 - CI and npm distribution now target Linux x64 and arm64 only. macOS support is deferred.
@@ -60,6 +68,8 @@ First version (0.1.0), pending npm publication.
 
 ### Fixed
 
+- Agent management now recommends `argos project update --hooks` for project scope and `argos user update` for user scope instead of always printing `argos update --user`.
+- `argos setup docs` now bounds Git inspection with a timeout, matching `argos docs` and `argos project`.
 - Printing a literal example or searching for a pattern no longer counts as opening a sensitive file. Input redirections are still checked. Connected agents must request approval to change GitHub Actions workflows.
 - A broken local Souei installation no longer silently falls back to `PATH`. Direct OMP and Pi extensions are treated as entry points for orphan checks, without excluding their imports.
 

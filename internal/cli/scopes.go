@@ -2,7 +2,9 @@ package cli
 
 import (
 	"errors"
+	"flag"
 	"fmt"
+	"io"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -31,7 +33,13 @@ func scoped(scope string, args []string) error {
 	for _, a := range rest {
 		key, _, _ := strings.Cut(a, "=")
 		switch key {
-		case "-user", "--user", "-project", "--project", "-config", "--config":
+		case "-user", "--user", "-config", "--config":
+			return fmt.Errorf("the %s command already fixes the scope; omit %s", scope, key)
+		case "-project", "--project":
+			// judge uses --project to select all sessions in this checkout, not a scope flag.
+			if scope == "project" && action == "judge" {
+				continue
+			}
 			return fmt.Errorf("the %s command already fixes the scope; omit %s", scope, key)
 		}
 	}
@@ -50,7 +58,16 @@ func scoped(scope string, args []string) error {
 			return Run(append([]string{"update"}, rest[1:]...))
 		}
 		return reviewProject(action, rest)
-	case "doctor", "validate", "verify", "impact":
+	case "doctor":
+		flags := flag.NewFlagSet("doctor", flag.ContinueOnError)
+		flags.SetOutput(io.Discard)
+		flags.Usage = func() {}
+		err := doctor(flags, rest, true)
+		if errors.Is(err, flag.ErrHelp) {
+			return showHelp([]string{"project", "doctor"})
+		}
+		return err
+	case "validate", "verify", "impact":
 		root, err := skillRoot(false)
 		if err != nil {
 			return err
@@ -58,7 +75,7 @@ func scoped(scope string, args []string) error {
 		return Run(append([]string{action, "--config", filepath.Join(root, config.FileName)}, rest...))
 	case "uninstall":
 		return Run(append([]string{action, "--project"}, rest...))
-	case "init", "setup", "connect", "docs", "skill":
+	case "init", "setup", "connect", "docs", "skill", "rules", "allow", "readonly", "context", "requests", "judge":
 		return Run(args)
 	default:
 		return errors.New("unknown project command. See: argos help project")

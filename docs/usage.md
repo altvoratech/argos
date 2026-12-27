@@ -8,14 +8,38 @@ Install the CLI with `npm install --global @altvoratech/argos` or use a native b
 
 | Goal | Command |
 |---|---|
-| See this checkout's rules, skill requirements, hooks and next steps | `argos project` |
+| See this checkout's rules, skill requirements, Git hooks, CI, hook scopes and rule suggestions | `argos project` |
 | Set up a new project or add checks | `argos project setup` |
+| Preview or selectively apply suggested rules | `argos project rules` |
 | Adjust existing rules, retire skills or refresh guides | `argos project update` |
 | Check staged changes without editing rules | `argos project verify` |
+| Diagnose this checkout without falling back to user config | `argos project doctor` |
 | See agent hooks installed for your account | `argos user` |
 | Refresh those global hooks, not project files | `argos user update` |
 
-Both starting commands are read-only. Use `argos help project` or `argos help user` for the other actions. Don't combine a scope with `--project`, `--user` or `--config`. The original commands still work. The location of the binary does not choose the scope.
+Both starting commands are read-only. Use `argos help project` or `argos help user` for the other actions. `argos project` also scopes `validate`, `impact`, `init`, `setup`, `connect`, `uninstall`, `docs`, `skill`, `allow`, `readonly`, `context`, `requests` and `judge` to the current checkout. Don't combine a scope with `--project`, `--user` or `--config` (except `argos project judge --project`, which selects all sessions in this checkout). The original commands still work. The location of the binary does not choose the scope. Machine monitoring (`argos init --user`, `check`, `watch`, `episodes`) is separate from account agent hooks (`argos user`).
+
+### Generating suggested rules
+
+Run `argos project rules` (or `argos rules`) to inspect missing rules without changing files:
+
+```sh
+argos project rules           # read-only summary with reasons
+argos project rules --toml    # ready-to-review TOML snippets only
+argos project rules --json    # JSON for scripts and agents
+argos project rules --apply   # select interactively, preview, confirm and back up
+```
+
+Suggestions come from tracked files in Git (local files outside Git), `argos.toml`, installed project skills and whether Souei is available:
+
+- `verify.root`, `verify.required` and `verify.together` (paired README translations and source-to-changelog).
+- `verify.links` when Markdown files are present and `links` was not explicitly configured.
+- `verify.structure` when Souei is already installed and `structure` was not explicitly configured.
+- `verify.same_keys` for directories whose tracked JSON files (two or more) all match locale names such as `en.json` or `pt-BR.json` and parse as bounded regular JSON objects (listing explicit filenames at the repository root so subdirectories are not matched).
+- `verify.command` for `go.mod` (`go vet ./...`, `go test ./...` on push, recognizing full-suite `go test` variants and ignoring filtered runs) and standard `package.json` scripts (`lint`, `typecheck`, `test` on push, skipping npm's placeholder test script) using the detected lockfile's package manager (recognizing `<script>` and `run <script>` equivalents for `pnpm`/`yarn`/`bun`, and `test` for `npm`). Script bodies are never printed.
+- `guard.skills.require` for installed `argos` and `argos-reconcile` skills when unreferenced (a Markdown-only documentation rule does not suppress the source-write `argos` suggestion). Other installed skills are listed as unconfigured so you choose their file patterns yourself.
+
+`--apply` requires a real terminal (refuses to run inside an agent), asks before enabling `guard.skills`, confirms with `apply` and stores a private backup so you can undo with `argos project restore ID`. Sensitive names, untracked files in Git, explicit `links = false` / `structure = false` opt-outs and explicitly empty `same_keys = []` / `command = []` / `require = []` lists are respected.
 
 ### Reviewing a project after a migration
 
@@ -130,7 +154,9 @@ This creates `argos.toml`, the guide and an `argos` source-write rule using `on_
 
 In a Git checkout, `doctor` reports each active Git hook as `installed` (matches this installation), `custom`, `not executable` or `missing`. A custom hook may already run Argos; review it rather than installing a second check. The presence of `.github/workflows/argos.yml` is not proof of a passing run. Look for warnings about restricted root directories or duplicate project and user agent hooks.
 
-`argos doctor --user` inspects agent connections without requiring a project configuration. Run it inside a checkout to compare both scopes. `Argos hook: user` means a user hook was found on disk. It does not prove that a running session has loaded it. After a restart, use the [label on an actual decision](#identifying-the-active-hook) to confirm the source.
+`argos doctor --user` inspects agent connections without requiring a project configuration and notes `~/.config/argos/argos.toml` separately when present. Run it inside a checkout to compare both scopes. `Argos hook: user` means a user hook was found on disk. It does not prove that a running session has loaded it. After a restart, use the [label on an actual decision](#identifying-the-active-hook) to confirm the source.
+
+`argos project doctor` diagnoses the current checkout only and never falls back to `~/.config/argos/argos.toml`; if no project `argos.toml` exists, it reports the missing config and exits with 3 while still inspecting Git and agent hooks. Plain `argos doctor` labels a user monitoring fallback explicitly when no project file is found. Project and plain `doctor` also report outdated or review-required project agent hooks and suggest `argos project update --hooks`.
 
 `argos doctor` checks project context locally without invoking Souei. Missing, stale or unreadable context is an error when `guard.skills.check_context` is active, otherwise a stale scan is informational. `argos validate` lists that setting when active; it checks configuration, not freshness.
 

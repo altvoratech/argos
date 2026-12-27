@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/altvoratech/argos/internal/config"
@@ -34,13 +35,25 @@ func docSourcePattern(file string) string {
 }
 
 func suggestDocRules(changes docscan.ChangeSet, current *config.Verify) (config.SetupOptions, error) {
+	opts, skipped, err := suggestDocRulesQuiet(changes, current)
+	for _, msg := range skipped {
+		fmt.Println(msg)
+	}
+	return opts, err
+}
+
+func suggestDocRulesQuiet(changes docscan.ChangeSet, current *config.Verify) (config.SetupOptions, []string, error) {
 	var opts config.SetupOptions
+	var notes []string
+	note := func(format string, args ...any) {
+		notes = append(notes, fmt.Sprintf(format, args...))
+	}
 	untracked := make(map[string]bool, len(changes.Untracked))
 	for _, file := range changes.Untracked {
 		untracked[file] = true
 	}
 	if len(untracked) != 0 {
-		fmt.Printf("Skipped %d untracked files. Stage intended files before running setup again.\n", len(untracked))
+		note("Skipped %d untracked files. Stage intended files before running setup again.", len(untracked))
 	}
 	roots, sources := make(map[string]bool), make(map[string]bool)
 	var readme, changelog string
@@ -86,7 +99,7 @@ func suggestDocRules(changes docscan.ChangeSet, current *config.Verify) (config.
 	for name := range roots {
 		_, count, err := verify.Redact(name)
 		if err != nil {
-			return opts, err
+			return opts, notes, err
 		}
 		if count != 0 {
 			delete(roots, name)
@@ -94,38 +107,38 @@ func suggestDocRules(changes docscan.ChangeSet, current *config.Verify) (config.
 		}
 	}
 	if skipped != 0 {
-		fmt.Printf("Skipped %d sensitive names or paths with special characters.\n", skipped)
+		note("Skipped %d sensitive names or paths with special characters.", skipped)
 	}
 	switch {
 	case current.Root != nil:
-		fmt.Println("Skipped verify.root: already configured.")
+		note("Skipped verify.root: already configured.")
 	case !changes.Git:
-		fmt.Println("Skipped verify.root: no Git index. Other suggestions use local files; verification requires Git.")
+		note("Skipped verify.root: no Git index. Other suggestions use local files; verification requires Git.")
 	case len(roots) == 0:
-		fmt.Println("Skipped verify.root: no eligible tracked project files.")
+		note("Skipped verify.root: no eligible tracked project files.")
 	default:
 		roots[config.FileName] = true // The configuration itself needs to be allowed.
 		opts.Root = slices.Sorted(maps.Keys(roots))
 	}
 	if current.Required != nil {
-		fmt.Println("Skipped verify.required: already configured.")
+		note("Skipped verify.required: already configured.")
 		opts.Required = nil
 	} else if len(opts.Required) == 0 {
-		fmt.Println("Skipped verify.required: no canonical documents found.")
+		note("Skipped verify.required: no canonical documents found.")
 	}
 	if current.Together != nil && len(current.Together) == 0 {
-		fmt.Println("Skipped verify.together: explicitly empty.")
-		return opts, nil
+		note("Skipped verify.together: explicitly empty.")
+		return opts, notes, nil
 	}
 	add := func(rule config.Together) {
 		for _, existing := range current.Together {
 			if existing.Name == rule.Name || existing.RequireSet.Any(rule.Require) {
-				fmt.Printf("Skipped verify.together/%s: name or companion already covered.\n", rule.Name)
+				note("Skipped verify.together/%s: name or companion already covered.", rule.Name)
 				return
 			}
 		}
 		if slices.ContainsFunc(opts.Together, func(r config.Together) bool { return r.Name == rule.Name }) {
-			fmt.Printf("Skipped duplicate language for verify.together/%s.\n", rule.Name)
+			note("Skipped duplicate language for verify.together/%s.", rule.Name)
 			return
 		}
 		opts.Together = append(opts.Together, rule)
@@ -136,14 +149,14 @@ func suggestDocRules(changes docscan.ChangeSet, current *config.Verify) (config.
 			add(rule)
 		}
 	} else {
-		fmt.Println("Skipped README pairing: no primary and translated README pair.")
+		note("Skipped README pairing: no primary and translated README pair.")
 	}
 	if changelog != "" && len(sources) != 0 {
 		add(config.Together{Name: "changelog", When: slices.Sorted(maps.Keys(sources)), Require: []string{changelog}})
 	} else {
-		fmt.Println("Skipped changelog pairing: need a changelog and recognized source files.")
+		note("Skipped changelog pairing: need a changelog and recognized source files.")
 	}
-	return opts, nil
+	return opts, notes, nil
 }
 
 func setupDocs(root string) error {
@@ -152,7 +165,9 @@ func setupDocs(root string) error {
 		// A parse error may quote private project settings.
 		return errors.New("cannot read or validate project argos.toml; no changes made")
 	}
-	changes, err := docscan.Changes(context.Background(), root, "")
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	changes, err := docscan.Changes(ctx, root, "")
 	if err != nil {
 		return err
 	}

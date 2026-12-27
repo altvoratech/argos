@@ -108,7 +108,11 @@ func manageAgents(user, remove bool, names []string) error {
 			status := agentStatus(a.id)
 			if doctorHook(a.id, filepath.Join(root, guard.ConnectionFile(a.id, user))) {
 				if !remove {
-					fmt.Printf("%s: already connected. To refresh: argos update --user\n", a.name)
+					refresh := "argos project update --hooks"
+					if user {
+						refresh = "argos user update"
+					}
+					fmt.Printf("%s: already connected. To refresh: %s\n", a.name, refresh)
 					continue
 				}
 				status += ", Argos hook detected"
@@ -129,7 +133,7 @@ func manageAgents(user, remove bool, names []string) error {
 		project := doctorRoot("")
 		for _, agent := range names {
 			if userHook(agent) {
-				fmt.Println("Already connected. To refresh: argos update --user. No changes needed.")
+				fmt.Println("Already connected. To refresh: argos user update. No changes needed.")
 				return nil
 			}
 			if !isHome(project) && doctorHook(agent, filepath.Join(project, guard.ConnectionFile(agent, false))) {

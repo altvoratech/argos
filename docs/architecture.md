@@ -8,7 +8,7 @@ Argos checks two things independently: changes read from Git and actions propose
 |---|---|
 | `cmd/argos` | Entry point and exit code |
 | `internal/cli` | Reads the commands and connects the packages |
-| `internal/config` | `argos.toml`: strict reading, defaults and limits |
+| `internal/config` | `argos.toml`: strict reading, defaults, limits and range-preserving rule edits |
 | `internal/setup` | Plans changes within one project or user home and checks that the preview is still current before writing |
 | `internal/skills` | Discovers project skills and generates the optional Argos guide |
 | `internal/docscan` | Working-tree inventory, Git comparisons and documentation impact |
@@ -29,6 +29,8 @@ Argos checks two things independently: changes read from Git and actions propose
 | `npm` | npm packages |
 
 Document inspection is independent of `verify`: the inventory sees current working files; staged link checking still resolves against Git only. An explicit skill scan binds the guide to a digest of project paths, document contents, settings and generated references. A read proof for the guide therefore changes with its context. Optional freshness checks skip Git diffs, link parsing and Souei. They do not hash ordinary source contents or prove an agent read every linked file.
+
+`argos project` and `argos user` fix their scope before dispatch (`internal/cli/scopes.go`). `argos project doctor` checks only the checkout and never falls back to `~/.config/argos/argos.toml`; `argos user` handles account agent integrations separately from machine monitoring. `argos project` reports CI readiness through a read-only `setup.PlanCI` dry run without calling `Apply`. Rule suggestions (`internal/cli/rules.go`) are read-only by default, derive candidates from tracked files in Git (local files outside Git) without printing manifest script bodies, and apply selected entries through `config.Configure` range-preserving edits behind human confirmation and a private backup.
 
 Souei owns its map history. When requested, Argos asks for a temporary map without history, traverses reverse dependencies, and reads saved scan numbers and comparison counts through the Souei CLI. The working-tree result and the saved comparison may describe different moments. Argos does not import the database or keep a separate snapshot journal.
 

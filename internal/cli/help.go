@@ -31,7 +31,7 @@ func showHelp(topic []string) error {
 			switch topic[1] {
 			case "setup", "doctor", "connect", "uninstall", "update", "status":
 				return showHelp(topic[:1])
-			case "init", "docs", "skill", "validate", "verify", "impact":
+			case "init", "docs", "skill", "rules", "validate", "verify", "impact", "allow", "readonly", "context", "requests", "judge":
 				if topic[0] == "project" {
 					return showHelp(topic[1:])
 				}
@@ -51,6 +51,7 @@ const usage = `Argos — project rules for Git and connected coding agents.
 
 Start with the scope:
   argos project         This checkout: rules, skills, hooks and next steps.
+  argos project rules   Suggest missing rules from the project (read-only).
   argos project update  Review changed rules and skills, then sync guides.
   argos user            This account: inspect hooks for all projects.
   argos user update     Refresh account hooks only. No project changes.
@@ -59,8 +60,9 @@ New project? Run argos project setup. Before committing: argos project verify.
 
 Usage: argos <command> [options]
 
-  init              Creates the configuration.
+  init              Creates the configuration (--user for machine monitoring).
   setup [section]   Guides you through skills, Souei, agents, Git hooks and CI.
+  rules             Suggests verify and skill rules from this project.
   skill             Generates the Argos skill or lists project skills.
   docs              Inspects documentation, project changes and stale context.
   update [--user]   Previews updates to existing project or user integrations.
@@ -102,23 +104,52 @@ const commonOptions = `
 var commandHelp = map[string]string{
 	"project": `Usage: argos project [action]
 
-This checkout only. No action shows status, including hooks from both scopes.
+This checkout only. No action shows status, including hooks from both scopes,
+Git hooks, CI, Souei and available rule suggestions.
   setup [section]     Choose rules, context, integrations, Git hooks or CI.
+  rules [options]     Suggest rules from the project (--json, --toml, --apply).
   update [--souei]    Review rules and archive skills; refresh existing guides.
   update --hooks      Refresh existing project hooks and the guide.
-  restore ID          Undo a project review from its private backup.
-  doctor              Diagnose setup. Use validate for configuration only.
+  restore ID          Undo a project review or rules --apply from its backup.
+  doctor              Diagnose this checkout without falling back to user config.
+  validate            Validate this checkout's argos.toml only.
   verify              Check staged files against the saved project rules.
   impact              Inspect affected files with Souei, without changing rules.
   docs status         Explain stale context. Use docs report for references.
   skill list          List installed project skills.
   setup agents        Add local hooks or review duplicate project hooks.
   uninstall [agent]   Remove project hooks only.
+  allow [rule]        Grant temporary permission for a [[guard.create]] rule.
+  readonly on|off     Block or re-open changes by connected agents here.
+  context [session]   Measure context-window usage of sessions here.
+  requests [word...]  List agent requests recorded in this project.
+  judge [session]     Ask another model to review a session here.
 
 For global agent hooks: argos user. For details: argos help project update`,
 	"project status": `Usage: argos project [status]
-Show local rules, skill checks, context and hook scopes without writing.
-Use argos project update to review changes.`,
+Show local rules, skill checks, context, Git hooks, CI, hook scopes and rule
+suggestion counts without writing. Use argos project update to review changes
+or argos project rules to inspect suggested rules.`,
+	"project doctor": `Usage: argos project doctor [--state DIR]
+Diagnose this checkout only. Never falls back to ~/.config/argos/argos.toml.
+Works without argos.toml to report the missing project config alongside Git
+and agent hook scopes. Missing requirements exit with 3.`,
+	"rules": `Usage: argos rules [--json | --toml | --apply]
+       argos project rules [--json | --toml | --apply]
+
+Suggests project rules from tracked files, manifests, locale folders, Souei
+availability and installed skills without modifying files by default.
+
+  (no flag)  Prints a read-only summary with reasons and unconfigured skills.
+  --json     Prints JSON for scripts and agents.
+  --toml     Prints ready-to-review TOML snippets without writing argos.toml.
+  --apply    Select suggestions interactively in your own terminal, preview,
+             type apply to confirm and keep a private backup for
+             argos project restore ID. Refuses to run inside an agent.
+
+Skips untracked files in Git, sensitive names and explicit links/structure
+opt-outs. Never echoes package.json script bodies or guesses file patterns
+for custom skills.`,
 	"project update": `Usage: argos project update [--souei]
 
 Select numbered items to change rule scopes, remove obsolete rules or
@@ -142,7 +173,8 @@ Account hooks across ALL projects. No action shows status.
   connect AGENT          Connect claude, omp or pi for this account.
   uninstall [AGENT]      Remove global hooks.
 
-Never changes project rules or skills. For those: argos project update.`,
+Never changes project rules or skills. For those: argos project update.
+Machine monitoring (~/.config/argos/argos.toml) is separate: argos init --user.`,
 	"help": `Usage: argos help [command [action]]
        argos <command> --help
        argos skill <action> -h

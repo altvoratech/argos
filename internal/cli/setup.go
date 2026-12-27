@@ -75,16 +75,18 @@ func (p *prompts) yes(question string, current bool) bool {
 	return p.choose(question+" (y/n)", def, "yes", "no") == "yes"
 }
 
+var sourceManifests = []struct{ file, name, extensions string }{
+	{"go.mod", "Go", "go"}, {"tsconfig.json", "TypeScript", "ts tsx mts cts"},
+	{"package.json", "JavaScript", "js jsx mjs cjs"}, {"pyproject.toml", "Python", "py"},
+	{"requirements.txt", "Python", "py"}, {"Cargo.toml", "Rust", "rs"},
+	{"pom.xml", "Java", "java"}, {"build.gradle.kts", "Kotlin", "kt kts java"},
+}
+
 // Detect source patterns from manifests, without traversing dependencies or
 // running package managers. A mixed project can match more than one language.
 func sources(root string) (string, []string) {
 	var languages, files []string
-	for _, kind := range []struct{ file, name, extensions string }{
-		{"go.mod", "Go", "go"}, {"tsconfig.json", "TypeScript", "ts tsx mts cts"},
-		{"package.json", "JavaScript", "js jsx mjs cjs"}, {"pyproject.toml", "Python", "py"},
-		{"requirements.txt", "Python", "py"}, {"Cargo.toml", "Rust", "rs"},
-		{"pom.xml", "Java", "java"}, {"build.gradle.kts", "Kotlin", "kt kts java"},
-	} {
+	for _, kind := range sourceManifests {
 		if info, err := os.Stat(filepath.Join(root, kind.file)); err != nil || !info.Mode().IsRegular() || slices.Contains(languages, kind.name) {
 			continue
 		}
@@ -184,6 +186,11 @@ func interactive(root, topic string, init, offer bool) error {
 	}
 	if p.err == nil && (topic == "" || topic == "souei") {
 		fmt.Println("\nSouei — checks imports without installing any packages.")
+		if program, err := souei.Find(root); err == nil {
+			fmt.Println("Detected:", check.Clean(program))
+		} else {
+			fmt.Println(check.Clean(err.Error()))
+		}
 		current := s.config.Verify != nil && s.config.Verify.Structure
 		if enabled := p.yes("Enable Souei structure checks?", current); enabled != current {
 			s.opts.Structure = &enabled
@@ -203,7 +210,7 @@ func interactive(root, topic string, init, offer bool) error {
 				continue
 			}
 			if doctorHook(agent.id, filepath.Join(root, guard.ConnectionFile(agent.id, false))) {
-				fmt.Printf("%s: already connected. To refresh: argos update\n", agent.name)
+				fmt.Printf("%s: already connected. To refresh: argos project update --hooks\n", agent.name)
 				continue
 			}
 			if p.yes("Connect "+agent.name+" ("+agentStatus(agent.id)+")?", false) {

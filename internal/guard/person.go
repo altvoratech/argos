@@ -43,13 +43,17 @@ func Person(word, question string) error {
 		return errAgent
 	}
 	defer terminal.Close()
-	fmt.Fprintf(terminal, "%s\nType %s to confirm: ", question, word)
+	fmt.Fprintf(terminal, "%s\nType %q to confirm (Enter or anything else cancels): ", question, word)
 	typed, err := bufio.NewReader(terminal).ReadString('\n')
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(typed) != word {
-		return errors.New("not confirmed")
+	answer := strings.TrimSpace(typed)
+	if answer == "" {
+		return errors.New("cancelled; no changes made")
+	}
+	if answer != word {
+		return fmt.Errorf("not confirmed (expected %q); no changes made", word)
 	}
 	return nil
 }

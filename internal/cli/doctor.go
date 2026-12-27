@@ -26,6 +26,10 @@ import (
 )
 
 func runDoctor(flags *flag.FlagSet, args []string) error {
+	return doctor(flags, args, false)
+}
+
+func doctor(flags *flag.FlagSet, args []string, projectOnly bool) error {
 	var o options
 	user := flags.Bool("user", false, "")
 	flags.StringVar(&o.file, "config", "", "")
@@ -37,6 +41,9 @@ func runDoctor(flags *flag.FlagSet, args []string) error {
 		return errors.New("doctor takes no positional arguments")
 	}
 	if *user {
+		if projectOnly {
+			return errors.New("the project command already fixes the scope; omit --user")
+		}
 		if o.file != "" || o.state != "" {
 			return errors.New("use argos doctor --user without --config or --state")
 		}
@@ -46,7 +53,12 @@ func runDoctor(flags *flag.FlagSet, args []string) error {
 		}
 		fmt.Println("User agent integrations (all projects). Project hooks shown for comparison only.")
 		changes, err := agentUpdates(setup.NewUser(home), home, true)
-		doctorAgents(doctorRoot(""), nil, changes.Status)
+		doctorAgents(doctorRoot(""), nil, changes.Status, nil)
+		if cfg := userMonitoringConfig(); cfg != "" {
+			if info, statErr := os.Stat(cfg); statErr == nil && info.Mode().IsRegular() {
+				fmt.Println("optional monitoring config:", check.Clean(cfg), "(separate from account hooks)")
+			}
+		}
 		if err != nil {
 			return err
 		}
@@ -54,6 +66,9 @@ func runDoctor(flags *flag.FlagSet, args []string) error {
 			fmt.Println("Review available updates with: argos user update")
 		}
 		return nil
+	}
+	if projectOnly && o.file != "" {
+		return errors.New("the project command already fixes the scope; omit --config")
 	}
 
 	failed := false
@@ -70,15 +85,51 @@ func runDoctor(flags *flag.FlagSet, args []string) error {
 	}
 	report("Argos", err == nil, fmt.Sprintf("%s (%s/%s) %s", Version, runtime.GOOS, runtime.GOARCH, binary))
 
-	c, err := o.load()
-	switch {
-	case o.file == "":
-		report("Config", false, "no argos.toml found; run argos init or choose --config FILE")
-	case err != nil:
-		// Parse errors can quote arbitrary values from the file.
-		report("Config", false, "invalid or unreadable file; check it with argos validate")
-	default:
-		report("Config", true, c.Path)
+	var c *config.Config
+	var root string
+	explicit := o.file != ""
+	if projectOnly {
+		projRoot, rootErr := skillRoot(true)
+		if rootErr != nil {
+			return rootErr
+		}
+		root = projRoot
+		candidate := filepath.Join(projRoot, config.FileName)
+		if info, statErr := os.Lstat(candidate); statErr == nil {
+			if !info.Mode().IsRegular() {
+				report("Config", false, "project argos.toml must be a regular file, not a link or directory")
+			} else {
+				o.file = candidate
+				c, err = o.load()
+				if err != nil {
+					report("Config", false, "invalid or unreadable file; check it with argos project validate")
+				} else {
+					report("Config", true, c.Path)
+				}
+			}
+		} else if errors.Is(statErr, os.ErrNotExist) {
+			report("Config", false, "no project argos.toml found; run argos project setup")
+		} else {
+			report("Config", false, "cannot inspect project argos.toml")
+		}
+	} else {
+		c, err = o.load()
+		switch {
+		case o.file == "":
+			report("Config", false, "no argos.toml found; run argos init or choose --config FILE")
+		case err != nil:
+			// Parse errors can quote arbitrary values from the file.
+			label := "Config"
+			if !explicit && isUserMonitoringFallback(o.file) {
+				label = "Config (user monitoring fallback)"
+			}
+			report(label, false, "invalid or unreadable file; check it with argos validate")
+		case !explicit && isUserMonitoringFallback(c.Path):
+			report("Config (user monitoring fallback)", true, c.Path)
+		default:
+			report("Config", true, c.Path)
+		}
+		root = doctorRoot(o.file)
 	}
 
 	git, supported := doctorGit()
@@ -87,7 +138,6 @@ func runDoctor(flags *flag.FlagSet, args []string) error {
 	} else {
 		fmt.Println("optional Git:", git)
 	}
-	root := doctorRoot(o.file)
 	if c != nil {
 		if bad := doctorEnv(c); len(bad) != 0 {
 			report("Environment", false, "missing or invalid: "+strings.Join(bad, ", "))
@@ -171,11 +221,49 @@ func runDoctor(flags *flag.FlagSet, args []string) error {
 	if info, err := os.Lstat(filepath.Join(root, skills.GeneratedPath)); err == nil && info.Mode().IsRegular() {
 		warnRoot(root, c, skills.GeneratedPath)
 	}
-	doctorAgents(root, c, nil)
+	projStatus, projErr := projectAgentUpdates(root)
+	if projErr != nil && len(projStatus) == 0 {
+		fmt.Println("optional Project hooks: cannot inspect project agent integrations")
+	}
+	doctorAgents(root, c, nil, projStatus)
 	if failed {
 		return errors.New("doctor found unmet requirements")
 	}
 	return nil
+}
+
+func userMonitoringConfig() string {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "argos", config.FileName)
+}
+
+func isUserMonitoringFallback(path string) bool {
+	cfg := userMonitoringConfig()
+	if cfg == "" {
+		return false
+	}
+	a, err1 := filepath.Abs(path)
+	b, err2 := filepath.Abs(cfg)
+	if err1 != nil || err2 != nil || a != b {
+		return false
+	}
+	if wd, err := os.Getwd(); err == nil {
+		if absWD, err := filepath.Abs(wd); err == nil && absWD == filepath.Dir(b) {
+			return false
+		}
+	}
+	return true
+}
+
+func projectAgentUpdates(root string) (map[string]guard.AgentStatus, error) {
+	if isHome(root) {
+		return nil, nil
+	}
+	changes, err := agentUpdates(setup.New(root), root, false)
+	return changes.Status, err
 }
 
 var gitVersion = regexp.MustCompile(`^git version (([0-9]+)\.([0-9]+)(\.[0-9]+)?)([.\s-]|$)`)
@@ -281,18 +369,20 @@ func userHook(agent string) bool {
 	return doctorHook(agent, filepath.Join(home, guard.ConnectionFile(agent, true)))
 }
 
-func doctorAgents(root string, c *config.Config, status map[string]guard.AgentStatus) {
+func doctorAgents(root string, c *config.Config, userStatus, projectStatus map[string]guard.AgentStatus) {
 	home := isHome(root)
+	outdatedProject := false
 	for _, choice := range agentChoices {
 		agent := choice.id
 		install := agentStatus(agent)
 		project := guard.ConnectionFile(agent, false)
 		var hooks []string
-		if !home && doctorHook(agent, filepath.Join(root, project)) {
+		hasProject := !home && doctorHook(agent, filepath.Join(root, project))
+		if hasProject {
 			hooks = append(hooks, "project")
 			warnRoot(root, c, project)
 		}
-		state := status[agent]
+		state := userStatus[agent]
 		if state == guard.Current || state == guard.Outdated || (state == "" || state == guard.Review) && userHook(agent) {
 			hooks = append(hooks, "user")
 		}
@@ -303,10 +393,19 @@ func doctorAgents(root string, c *config.Config, status map[string]guard.AgentSt
 		if state != "" {
 			detail += "; user: " + string(state)
 		}
+		if pState := projectStatus[agent]; pState != "" && (hasProject || pState == guard.Outdated || pState == guard.Review) {
+			detail += "; project: " + string(pState)
+			if pState == guard.Outdated {
+				outdatedProject = true
+			}
+		}
 		fmt.Printf("optional %s: %s; %s\n", agent, install, detail)
 		if len(hooks) == 2 {
 			fmt.Printf("Warning: both project and user hooks for %s may cause duplicate prompts. Run argos project setup agents to review removing the project hook. The global hook reads project rules.\n", agent)
 		}
+	}
+	if outdatedProject {
+		fmt.Println("Refresh outdated project hooks with: argos project update --hooks")
 	}
 }
 

@@ -11,29 +11,102 @@ import (
 	"github.com/pelletier/go-toml/v2/unstable"
 )
 
-// SetupOptions changes only the selected settings. Nil pointers, a nil Files
-// slice and an empty OnMissing leave their respective settings alone.
+// SetupOptions changes only the selected settings. Nil pointers, nil slices
+// and an empty OnMissing leave their respective settings alone.
 type SetupOptions struct {
 	Structure     *bool
+	Links         *bool
 	Enabled       *bool
 	OnMissing     string
 	Files         []string
 	CheckContext  *bool
 	Documentation bool
 
-	// Documentation suggestions only add missing settings and new rules.
-	Root     []string
-	Required []string
-	Together []Together
+	// Rule suggestions only add missing settings and new rules.
+	Root          []string
+	Required      []string
+	Together      []Together
+	SameKeys      []SameKeys
+	Commands      []Command
+	SkillRequires []RequireSkill
 }
 
 func (o SetupOptions) Changes() bool {
-	return o.Structure != nil || o.Enabled != nil || o.OnMissing != "" || o.Files != nil ||
-		o.CheckContext != nil || o.Documentation || o.docs()
+	return o.Structure != nil || o.Links != nil || o.Enabled != nil || o.OnMissing != "" || o.Files != nil ||
+		o.CheckContext != nil || o.Documentation || o.docs() || o.extras()
 }
 
 func (o SetupOptions) docs() bool {
 	return len(o.Root)+len(o.Required)+len(o.Together) != 0
+}
+
+func (o SetupOptions) extras() bool {
+	return len(o.SameKeys)+len(o.Commands)+len(o.SkillRequires) != 0
+}
+
+// HasSetting reports whether key is explicitly written under section in data.
+// Matching is case-insensitive so aliases still count as deliberate settings.
+func HasSetting(data []byte, section, key string) bool {
+	want := strings.ToLower(section + "." + key)
+	var table string
+	var p unstable.Parser
+	p.Reset(data)
+	for p.NextExpression() {
+		n := p.Expression()
+		keys := n.Key()
+		if !keys.Next() {
+			continue
+		}
+		full := string(keys.Node().Data)
+		for keys.Next() {
+			full += "." + string(keys.Node().Data)
+		}
+		if n.Kind == unstable.Table || n.Kind == unstable.ArrayTable {
+			table = strings.ToLower(full)
+			continue
+		}
+		if n.Kind != unstable.KeyValue {
+			continue
+		}
+		if table != "" {
+			full = table + "." + full
+		}
+		full = strings.ToLower(full)
+		if full == want {
+			return true
+		}
+		if v := n.Value(); v != nil && v.Kind == unstable.InlineTable && strings.HasPrefix(want, full+".") {
+			if hasInlineKey(v, full, want) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasInlineKey(table *unstable.Node, prefix, want string) bool {
+	children := table.Children()
+	for children.Next() {
+		entry := children.Node()
+		ck := entry.Key()
+		if !ck.Next() {
+			continue
+		}
+		full := prefix + "." + string(ck.Node().Data)
+		for ck.Next() {
+			full += "." + string(ck.Node().Data)
+		}
+		full = strings.ToLower(full)
+		if full == want {
+			return true
+		}
+		if v := entry.Value(); v != nil && v.Kind == unstable.InlineTable && strings.HasPrefix(want, full+".") {
+			if hasInlineKey(v, full, want) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Configure returns the validated configuration for the setup preview. Work on
@@ -71,24 +144,36 @@ func (o SetupOptions) editable(key string, kind unstable.Kind) bool {
 	lower := strings.ToLower(key)
 	switch lower {
 	case "verify":
-		if o.Structure == nil && !o.docs() {
+		if o.Structure == nil && o.Links == nil && !o.docs() && len(o.SameKeys) == 0 && len(o.Commands) == 0 {
 			return true
 		}
 	case "verify.structure":
 		if o.Structure == nil {
 			return true
 		}
+	case "verify.links":
+		if o.Links == nil {
+			return true
+		}
 	case "verify.together":
 		if len(o.Together) == 0 {
 			return true
 		}
+	case "verify.same_keys":
+		if len(o.SameKeys) == 0 {
+			return true
+		}
+	case "verify.command":
+		if len(o.Commands) == 0 {
+			return true
+		}
 	case "guard", "guard.skills", "guard.skills.enabled", "guard.skills.on_missing", "guard.skills.check_context":
-		if o.Enabled == nil && o.OnMissing == "" && o.Files == nil && o.CheckContext == nil && !o.Documentation {
+		if o.Enabled == nil && o.OnMissing == "" && o.Files == nil && o.CheckContext == nil && !o.Documentation && len(o.SkillRequires) == 0 {
 			return true
 		}
 	case "guard.skills.require", "guard.skills.require.name", "guard.skills.require.files",
 		"guard.skills.require.skills", "guard.skills.require.on":
-		if o.Files == nil && !o.Documentation {
+		if o.Files == nil && !o.Documentation && len(o.SkillRequires) == 0 {
 			return true
 		}
 	default:
@@ -100,7 +185,7 @@ func (o SetupOptions) editable(key string, kind unstable.Kind) bool {
 	switch key {
 	case "guard", "guard.skills", "verify":
 		return kind == unstable.Table
-	case "guard.skills.require", "verify.together":
+	case "guard.skills.require", "verify.together", "verify.same_keys", "verify.command":
 		return kind == unstable.ArrayTable
 	}
 	return true
@@ -136,6 +221,7 @@ func (c *Config) configure(data []byte, requested SetupOptions) ([]byte, error) 
 	var edits []setupEdit
 	var table string
 	var verify, skills int // End of the header line, zero for a missing table.
+	var dottedVerify, dottedSkills bool
 	rule := -1
 	var p unstable.Parser
 	p.Reset(data)
@@ -155,6 +241,14 @@ func (c *Config) configure(data []byte, requested SetupOptions) ([]byte, error) 
 
 		if !requested.editable(key, n.Kind) {
 			return nil, fmt.Errorf("setup needs standard lower-case tables for %s; edit %s by hand", key, FileName)
+		}
+		if n.Kind == unstable.KeyValue {
+			lower := strings.ToLower(key)
+			if table == "" && strings.HasPrefix(lower, "verify.") {
+				dottedVerify = true
+			} else if (table == "" || strings.EqualFold(table, "guard")) && strings.HasPrefix(lower, "guard.skills.") {
+				dottedSkills = true
+			}
 		}
 		if n.Kind != unstable.KeyValue {
 			switch table {
@@ -180,6 +274,9 @@ func (c *Config) configure(data []byte, requested SetupOptions) ([]byte, error) 
 		case key == "verify.structure" && opts.Structure != nil:
 			edits = setBool(edits, &p, v, *opts.Structure)
 			opts.Structure = nil
+		case key == "verify.links" && opts.Links != nil:
+			edits = setBool(edits, &p, v, *opts.Links)
+			opts.Links = nil
 		case key == "guard.skills.enabled" && opts.Enabled != nil:
 			edits = setBool(edits, &p, v, *opts.Enabled)
 			opts.Enabled = nil
@@ -212,6 +309,9 @@ func (c *Config) configure(data []byte, requested SetupOptions) ([]byte, error) 
 	if opts.Structure != nil {
 		checks = append(checks, "structure = "+strconv.FormatBool(*opts.Structure))
 	}
+	if opts.Links != nil {
+		checks = append(checks, "links = "+strconv.FormatBool(*opts.Links))
+	}
 	if len(opts.Root) != 0 {
 		checks = append(checks, "root = ["+fileList(opts.Root)+"]")
 	}
@@ -219,6 +319,9 @@ func (c *Config) configure(data []byte, requested SetupOptions) ([]byte, error) 
 		checks = append(checks, "required = ["+fileList(opts.Required)+"]")
 	}
 	if len(checks) != 0 {
+		if verify == 0 && dottedVerify {
+			return nil, fmt.Errorf("setup needs standard lower-case tables for verify; edit %s by hand", FileName)
+		}
 		add(verify, "[verify]", strings.Join(checks, nl))
 	}
 	for _, rule := range opts.Together {
@@ -235,6 +338,29 @@ func (c *Config) configure(data []byte, requested SetupOptions) ([]byte, error) 
 		}
 		add(0, "[[verify.together]]", strings.Join(fields, nl))
 	}
+	for _, rule := range opts.SameKeys {
+		fields := []string{
+			"name = " + strconv.Quote(rule.Name),
+			"files = [" + fileList(rule.Files) + "]",
+		}
+		if rule.Message != "" {
+			fields = append(fields, "message = "+strconv.Quote(rule.Message))
+		}
+		add(0, "[[verify.same_keys]]", strings.Join(fields, nl))
+	}
+	for _, rule := range opts.Commands {
+		fields := []string{
+			"name = " + strconv.Quote(rule.Name),
+			"run = " + strconv.Quote(rule.Run),
+		}
+		if len(rule.On) != 0 {
+			fields = append(fields, "on = ["+fileList(rule.On)+"]")
+		}
+		if len(rule.Files) != 0 {
+			fields = append(fields, "files = ["+fileList(rule.Files)+"]")
+		}
+		add(0, "[[verify.command]]", strings.Join(fields, nl))
+	}
 	var settings []string
 	if opts.Enabled != nil {
 		settings = append(settings, "enabled = "+strconv.FormatBool(*opts.Enabled))
@@ -246,6 +372,9 @@ func (c *Config) configure(data []byte, requested SetupOptions) ([]byte, error) 
 		settings = append(settings, "check_context = "+strconv.FormatBool(*opts.CheckContext))
 	}
 	if len(settings) != 0 {
+		if skills == 0 && dottedSkills {
+			return nil, fmt.Errorf("setup needs standard lower-case tables for guard.skills; edit %s by hand", FileName)
+		}
 		add(skills, "[guard.skills]", strings.Join(settings, nl))
 	}
 	if opts.Files != nil {
@@ -256,6 +385,22 @@ func (c *Config) configure(data []byte, requested SetupOptions) ([]byte, error) 
 			`name = "documentation"`, `files = ["*.md", "*.mdx"]`,
 			`skills = ["argos", "argos-reconcile"]`, `on = ["write"]`,
 		}, nl))
+	}
+	for _, rule := range opts.SkillRequires {
+		on := rule.On
+		if len(on) == 0 {
+			on = []string{"write"}
+		}
+		fields := []string{
+			"name = " + strconv.Quote(rule.Name),
+			"files = [" + fileList(rule.Files) + "]",
+			"skills = [" + fileList(rule.Skills) + "]",
+			"on = [" + fileList(on) + "]",
+		}
+		if rule.Message != "" {
+			fields = append(fields, "message = "+strconv.Quote(rule.Message))
+		}
+		add(0, "[[guard.skills.require]]", strings.Join(fields, nl))
 	}
 	if len(sections) != 0 {
 		at := len(bytes.TrimRight(data, "\r\n"))
