@@ -14,21 +14,30 @@ Argos checks two things independently: changes read from Git and actions propose
 | `internal/docscan` | Working-tree inventory, Git comparisons and documentation impact |
 | `internal/doclinks` | Local reference resolution against a supplied tree, without reading the disk |
 | `internal/check` | What a sensor returns: level, message, metrics |
-| `internal/probe` | The sensors: disk, HTTP, Postgres and jobs |
-| `internal/writers` | Who is writing to a disk, on Linux |
-| `internal/episode` | Start, worst moment and end of each problem; when to warn; state on disk |
-| `internal/notify` | Desktop and webhook |
 | `internal/repo` | What enters the repository: the index, a push or a range, read from Git |
 | `internal/verify` | The rules applied to it |
 | `internal/souei` | Runs Souei and reads its maps |
-| `internal/session` | Reads the sessions of coding agents |
 | `internal/policy` | Reads the command of an agent as Bash does and decides about it |
 | `internal/guard` | Answers connected agents: permissions, orders for no changes and the files that connect them |
-| `internal/judge` | Asks another model about a session and checks its quotes |
 | `internal/glob` | File patterns |
-| `npm` | npm packages |
+| `npm` | The CLI launcher and platform-specific Linux binaries |
 
 Document inspection is independent of `verify`: the inventory sees current working files; staged link checking still resolves against Git only. An explicit skill scan binds the guide to a digest of project paths, document contents, settings and generated references. A read proof for the guide therefore changes with its context. Optional freshness checks skip Git diffs, link parsing and Souei. They do not hash ordinary source contents or prove an agent read every linked file.
+
+## Future implementations
+
+These six internal Go packages ship in the same binary. [Future](roadmap.md#future-implementations) refers to expanding their scope, not to their availability. This repository's `create/future` rule asks for approval before an agent creates files in these directories. It does not disable commands.
+
+| Package | Current role |
+|---|---|
+| `internal/probe` | Measures disk space, HTTP, Postgres and jobs |
+| `internal/writers` | Identifies processes writing to a disk on Linux |
+| `internal/episode` | Records the start, peak and end of a problem and decides when to warn |
+| `internal/notify` | Sends desktop and webhook notifications |
+| `internal/session` | Reads coding agent sessions for history and context analysis |
+| `internal/judge` | Asks another model to review a session and checks its quotes |
+
+## Project and user scopes
 
 `argos project` and `argos user` fix their scope before dispatch. Project diagnosis never falls back to the account's monitoring configuration. CI readiness is a dry run: it does not write the workflow. Session analysis remains separate from project protection.
 

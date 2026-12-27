@@ -22,7 +22,7 @@ See [Testing](../TESTING.md) for procedures. After field tests, decide whether s
 
 ## Future implementations
 
-Existing commands remain available. Expansion of the following areas is deferred until the project checks above are validated.
+The [monitoring and session packages](architecture.md#future-implementations) already ship with Argos. Expanding those tools and adding the platforms and integrations below will wait until the project checks above are validated.
 
 - **macOS support:** resume CI and npm distribution after validating Git root detection, scoped approvals and skill reads on macOS. Current releases target Linux x64 and arm64 only.
 

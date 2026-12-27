@@ -4,7 +4,15 @@ Changes that affect people who use Argos. The format follows [Keep a Changelog](
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-27
+
+### Changed
+
+- Clarified that Argos is an independent CLI, not a coding agent. The guides credit the integration projects and distinguish project checks from the monitoring and session tools that already ship with Argos.
+
 ## [0.1.0] - 2026-12-27
+
+Tagged but not published to npm. The first npm release includes these changes.
 
 ### Added
 

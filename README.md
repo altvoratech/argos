@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  <strong>Project rules for Git and coding agents</strong><br>
-  You choose the rules. Argos checks commits, pushes and actions by connected agents.
+  <strong>An independent policy enforcement layer for Git and AI coding agents</strong><br>
+  You define the rules. Argos checks commits, pushes and actions by connected agents.
 </p>
 
 <p align="center"><strong>English</strong> · <a href="README.pt-BR.md">Português</a></p>
@@ -18,7 +18,7 @@
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
-**Argos** checks changes before they enter Git and actions before a connected agent executes them. Connect an agent once for your account or just for one checkout. Built-in agent checks work without configuration. Each project can add rules in `argos.toml`.
+**Argos is a command-line tool, not an AI coding agent.** It works alongside the tools you already use. Git checks can run without an agent. When you connect an agent, Argos can allow an action, block it or ask you to decide before it runs. You can connect agents for your account or for one checkout and add project rules in `argos.toml`.
 
 Start with `argos project` for this checkout or `argos user` for account hooks. After a migration, [review rules and retire skills](docs/usage.md#reviewing-a-project-after-a-migration) with `argos project update`.
 
@@ -72,7 +72,7 @@ npm install --save-dev @altvoratech/argos
 ./node_modules/.bin/argos --version
 ```
 
-Argos currently supports **Linux x64 and arm64**. The npm package requires Node.js 18+ and selects the native binary. Keep optional dependencies enabled. Repository checks need Git 2.35+.
+Install only `@altvoratech/argos`. On **Linux x64 and arm64**, npm selects the matching binary (`@altvoratech/argos-linux-x64` or `@altvoratech/argos-linux-arm64`). Keep optional dependencies enabled. The launcher requires Node.js 18+ and repository checks need Git 2.35+.
 
 To try the CLI once: `npx @altvoratech/argos --version`. The unscoped npm package `argos` is unrelated. Before removing the CLI, disconnect its [agent integrations](docs/usage.md#agent-integrations) and Git hooks.
 
@@ -142,7 +142,21 @@ Version the rules with the project. To run them automatically, configure [Git ho
 
 ## Future implementations
 
-The priority is to [validate project protection](docs/roadmap.md#current-focus-protecting-a-project) before expanding infrastructure monitoring, notifications and AI session analysis. Existing commands for these areas remain available in the [usage guide](docs/usage.md).
+The current focus is Git, connected agents and project documentation. **The commands below already ship with Argos.** Their [further development](docs/roadmap.md#future-implementations) is on hold while we validate project protection. They are not extra npm packages.
+
+| Area | Available today |
+|---|---|
+| Monitoring and notifications | `argos check`, `argos watch`, `argos episodes` |
+| Session history and analysis | `argos context`, `argos requests` |
+| Optional review by another model | `argos judge` |
+
+Project checks do not start a monitor or send sessions to a model. See the [internal packages](docs/architecture.md#future-implementations) and [how session review works](docs/usage.md#argos-judge).
+
+## Acknowledgments
+
+Thanks to the teams and contributors behind [Claude Code](https://github.com/anthropics/claude-code), [Oh My Pi](https://github.com/can1357/oh-my-pi), [Pi](https://github.com/earendil-works/pi), [Antigravity CLI](https://antigravity.google/docs/hooks.md) and [OpenCode](https://github.com/anomalyco/opencode) for the hook, extension and plugin interfaces that make these integrations possible. [Souei](https://github.com/altvoratech/souei) provides optional dependency analysis. SkillGate inspired the checks for skill reads.
+
+Argos maintains its own adapters. It is independent of the third-party agent projects and is not affiliated with or endorsed by them.
 
 ## License
 

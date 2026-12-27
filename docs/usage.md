@@ -17,7 +17,9 @@ Install the CLI with `npm install --global @altvoratech/argos` or use a native b
 | See agent hooks installed for your account | `argos user` |
 | Refresh those global hooks, not project files | `argos user update` |
 
-Both starting commands are read-only. `argos project` reports hooks, CI, Souei and suggestions even before a configuration exists. For project permissions use `argos project allow` and `argos project readonly`. Don't combine a scope with `--project`, `--user` or `--config`. See `argos help project` and `argos help user`. The location of the binary does not choose the scope. Machine monitoring and the existing session tools (`argos context`, `argos requests`, `argos judge`) are separate from project checks and account hooks.
+Both starting commands are read-only. `argos project` reports hooks, CI, Souei and suggestions even before a configuration exists. For project permissions use `argos project allow` and `argos project readonly`. Don't combine a scope with `--project`, `--user` or `--config`. See `argos help project` and `argos help user`. The location of the binary does not choose the scope.
+
+**Separate tools:** monitoring (`argos check`, `argos watch`, `argos episodes`) and session analysis (`argos context`, `argos requests`, `argos judge`) are included in the CLI. Neither project setup nor account hooks start these tools. [Future implementations](roadmap.md#future-implementations) describes plans to expand them.
 
 ### Generating suggested rules
 

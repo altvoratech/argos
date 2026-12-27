@@ -55,7 +55,8 @@ func showHelp(topic []string) error {
 	return nil
 }
 
-const usage = `Argos — project rules for Git and connected coding agents.
+const usage = `Argos — an independent CLI for Git and AI coding agents.
+Argos enforces your project rules. It is not a coding agent.
 
 Start with the scope:
   argos project         This checkout: rules, skills, hooks and next steps.
@@ -92,7 +93,7 @@ Before an agent acts, once it is connected:
 You decide the project's rules. The guide is optional and grants no permissions.
 Only hooks you install can stop a commit, push or connected agent action.
 
-Other tools: monitoring and session analysis
+Other tools: monitoring and session analysis (available now; expansion deferred)
   check [name...]   Measures once and exits with 0 ok, 1 warning, 2 critical, 3 unknown.
   watch [name...]   Keeps measuring and warns when a problem starts, gets worse or ends.
   episodes          Shows past problems: how long, who was writing, what came back.

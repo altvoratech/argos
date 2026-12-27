@@ -1,7 +1,7 @@
 {
   "name": "@altvoratech/argos",
-  "version": "0.1.0",
-  "description": "Check commits and pushes for secrets and project rule violations. Ask for approval before connected coding agents take risky actions.",
+  "version": "0.1.1",
+  "description": "Independent CLI for Git and AI coding agents. Enforce project rules on commits and pushes, and require approval for risky agent actions.",
   "keywords": ["git-hooks", "repository-policy", "secret-scanning", "pre-push", "ci", "ai-agents", "coding-agents", "claude-code", "oh-my-pi", "developer-tools", "cli"],
   "license": "MIT",
   "homepage": "https://github.com/altvoratech/argos#readme",

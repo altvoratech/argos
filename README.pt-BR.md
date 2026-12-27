@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  <strong>Regras do projeto para o Git e os agentes de programação</strong><br>
-  Você escolhe as regras. O Argos confere commits, pushes e ações dos agentes conectados.
+  <strong>Uma camada independente de governança para Git e agentes de programação com IA</strong><br>
+  Você define as regras. O Argos confere commits, pushes e ações dos agentes conectados.
 </p>
 
 <p align="center"><a href="README.md">English</a> · <strong>Português</strong></p>
@@ -18,7 +18,7 @@
   <a href="CHANGELOG.md">Mudanças</a>
 </p>
 
-O **Argos** confere mudanças antes que entrem no Git e ações antes que um agente conectado as execute. Conecte o agente uma vez para sua conta ou apenas em um repositório. As proteções básicas dos agentes funcionam sem configuração. Cada projeto pode acrescentar regras no `argos.toml`.
+**O Argos é uma ferramenta de linha de comando, não um agente de programação com IA.** Ele trabalha ao lado das ferramentas que você já usa. As verificações do Git funcionam sem agentes. Quando você conecta um agente, o Argos pode permitir uma ação, bloqueá-la ou pedir sua decisão antes da execução. Você pode conectar agentes para toda a conta ou só para um repositório e acrescentar regras do projeto no `argos.toml`.
 
 Comece com `argos project` para este repositório ou `argos user` para os hooks da conta. Depois de uma migração, use `argos project update` para [revisar regras e arquivar skills](docs/usage.md#reviewing-a-project-after-a-migration).
 
@@ -72,7 +72,7 @@ npm install --save-dev @altvoratech/argos
 ./node_modules/.bin/argos --version
 ```
 
-O Argos oferece suporte por enquanto a **Linux x64 e arm64**. O pacote npm requer Node.js 18+ e seleciona o binário nativo. Mantenha as dependências opcionais habilitadas. As verificações do repositório precisam do Git 2.35+.
+Instale apenas `@altvoratech/argos`. No **Linux x64 e arm64**, o npm seleciona o binário correspondente (`@altvoratech/argos-linux-x64` ou `@altvoratech/argos-linux-arm64`). Mantenha as dependências opcionais habilitadas. O inicializador requer Node.js 18+ e as verificações do repositório precisam do Git 2.35+.
 
 Para experimentar a CLI uma vez: `npx @altvoratech/argos --version`. O pacote npm `argos`, sem o escopo, é de outro projeto. Antes de remover a CLI, desconecte as [integrações de agentes](docs/usage.md#agent-integrations) e os hooks do Git.
 
@@ -142,7 +142,21 @@ Versione as regras com o projeto. Para aplicá-las automaticamente, configure os
 
 ## Implementações futuras
 
-A prioridade é [validar a proteção do projeto](docs/roadmap.md#current-focus-protecting-a-project) antes de ampliar o monitoramento de infraestrutura, as notificações e a análise de sessões de IA. Os comandos existentes continuam disponíveis no [guia de uso](docs/usage.md).
+O foco atual é Git, agentes conectados e documentação do projeto. **Os comandos abaixo já fazem parte do Argos.** A [expansão dessas funções](docs/roadmap.md#future-implementations) fica para depois da validação da proteção dos projetos. Não são pacotes npm adicionais.
+
+| Área | Disponível hoje |
+|---|---|
+| Monitoramento e notificações | `argos check`, `argos watch`, `argos episodes` |
+| Histórico e análise de sessões | `argos context`, `argos requests` |
+| Revisão opcional por outro modelo | `argos judge` |
+
+As verificações do projeto não iniciam um monitor nem enviam sessões a um modelo. Veja os [pacotes internos](docs/architecture.md#future-implementations) e [como funciona a revisão de sessões](docs/usage.md#argos-judge).
+
+## Agradecimentos
+
+Agradecemos às equipes e aos colaboradores de [Claude Code](https://github.com/anthropics/claude-code), [Oh My Pi](https://github.com/can1357/oh-my-pi), [Pi](https://github.com/earendil-works/pi), [Antigravity CLI](https://antigravity.google/docs/hooks.md) e [OpenCode](https://github.com/anomalyco/opencode) pelas interfaces de hooks, extensões e plugins que permitem essas integrações. O [Souei](https://github.com/altvoratech/souei) oferece análise opcional de dependências. O SkillGate inspirou as verificações de leitura de skills.
+
+O Argos mantém seus próprios adaptadores. É independente dos projetos de agentes de terceiros, sem afiliação ou endosso oficial dessas equipes.
 
 ## Licença
 
