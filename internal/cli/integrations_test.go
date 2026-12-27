@@ -168,7 +168,7 @@ func TestUpdateUserDoesNotReconnectRemovedAgents(t *testing.T) {
 		t.Fatal(err)
 	}
 	report := guided(t, "", "doctor", "--user")
-	for _, text := range []string{"Update available", "Not installed", "Up to date", "argos update --user"} {
+	for _, text := range []string{"Update available", "Not installed", "Up to date", "argos user update"} {
 		if !strings.Contains(report, text) {
 			t.Fatalf("missing %s: %s", text, report)
 		}

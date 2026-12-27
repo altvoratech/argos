@@ -112,7 +112,7 @@ func sortedPaths(names []string) []string {
 var excludedDirs = []string{
 	".git", ".argos", "node_modules", "binaries", "build", "dist", "target", "coverage",
 	".cache", ".next", ".nuxt", ".turbo", ".venv", "__pycache__", "souei/out", "project-map/out",
-	".agents/skills/argos", ".agents/skills/argos-reconcile",
+	".agents/skills", ".claude/skills", ".zread/wiki/versions",
 }
 
 var privateFile = regexp.MustCompile(`(?:^|\.)env(?:\.|$)|^\.envrc(?:\.|$)|^id_(?:rsa|dsa|ecdsa|ed25519)(?:\.|$)|` +

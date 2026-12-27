@@ -99,7 +99,7 @@ func LastRevision(plan *setup.Plan) (string, error) {
 
 const (
 	NoContext    = "not scanned"
-	StaleContext = "outdated or incomplete; run: argos skill update --scan"
+	StaleContext = "outdated or incomplete"
 	Current      = "current"
 )
 

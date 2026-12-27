@@ -51,7 +51,7 @@ func runDoctor(flags *flag.FlagSet, args []string) error {
 			return err
 		}
 		if len(changes.Preview) > 0 {
-			fmt.Println("Review available updates with: argos update --user")
+			fmt.Println("Review available updates with: argos user update")
 		}
 		return nil
 	}
@@ -129,12 +129,9 @@ func runDoctor(flags *flag.FlagSet, args []string) error {
 				state = "cannot inspect project context; see: argos docs status"
 			}
 			if needsContext(c) {
-				if state == skills.NoContext {
-					state += "; run: argos skill update --scan"
-				}
-				report("Project context", state == skills.Current, state)
+				report("Project context", state == skills.Current, projectContextHint(state, true))
 			} else if state != skills.NoContext {
-				fmt.Println("optional Project context:", state)
+				fmt.Println("optional Project context:", projectContextHint(state, false))
 			}
 		}
 		if needsSouei(c.Verify) {
@@ -308,7 +305,7 @@ func doctorAgents(root string, c *config.Config, status map[string]guard.AgentSt
 		}
 		fmt.Printf("optional %s: %s; %s\n", agent, install, detail)
 		if len(hooks) == 2 {
-			fmt.Printf("Warning: both project and user hooks for %s may cause duplicate prompts. Run argos setup agents to review removing the project hook. The global hook reads project rules.\n", agent)
+			fmt.Printf("Warning: both project and user hooks for %s may cause duplicate prompts. Run argos project setup agents to review removing the project hook. The global hook reads project rules.\n", agent)
 		}
 	}
 }

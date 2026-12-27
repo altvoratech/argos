@@ -50,7 +50,7 @@ func runUpdate(flags *flag.FlagSet, args []string) error {
 			return err
 		}
 		if isHome(root) {
-			return errors.New("choose a project outside your home directory root, or use argos update --user for user integrations")
+			return errors.New("choose a project outside your home directory root, or use argos user update for account hooks")
 		}
 		plan = setup.New(root)
 		fmt.Println("Argos — PROJECT scope:", check.Clean(root))
@@ -68,7 +68,11 @@ func runUpdate(flags *flag.FlagSet, args []string) error {
 	count := 0
 	for _, a := range agentChoices {
 		if status := changes.Status[a.id]; status != "" {
-			fmt.Printf("  %-14s %s\n", a.name, status)
+			detail := string(status)
+			if !*user && userHook(a.id) {
+				detail = "project: " + detail + "; user hook detected (argos user update)"
+			}
+			fmt.Printf("  %-14s %s\n", a.name, detail)
 			if status == guard.Outdated {
 				count++
 			}
@@ -76,6 +80,9 @@ func runUpdate(flags *flag.FlagSet, args []string) error {
 	}
 	if err != nil {
 		return err
+	}
+	if !*user {
+		fmt.Println("For rules and skill cleanup: argos project update. For account hooks: argos user update.")
 	}
 	success := "Updated project guide."
 	if count > 0 {

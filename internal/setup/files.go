@@ -22,12 +22,13 @@ type Plan struct {
 }
 
 type change struct {
-	rel        string
-	before     snapshot
-	after      []byte // non-nil for writes, even empty files
-	reviewed   bool   // contents returned by Read or ReadLimit
-	remove     bool
-	executable bool // only for newly created hooks
+	rel         string
+	before      snapshot
+	after       []byte // non-nil for writes, even empty files
+	reviewed    bool   // contents returned by Read or ReadLimit
+	remove      bool
+	executable  bool         // only for newly created hooks
+	restoreMode *os.FileMode // original permissions of an archived file
 }
 
 type snapshot struct {
@@ -282,6 +283,8 @@ func (s *staged) stage(mask os.FileMode) error {
 			return nil
 		}
 		mode = 0o600
+	} else if s.restoreMode != nil {
+		mode = 0o600
 	} else if s.executable {
 		mode = 0o755
 	}
@@ -293,6 +296,8 @@ func (s *staged) stage(mask os.FileMode) error {
 	_, err = f.Write(s.after)
 	if err == nil && s.before.info != nil {
 		err = f.Chmod(s.before.info.Mode())
+	} else if err == nil && s.restoreMode != nil {
+		err = f.Chmod(*s.restoreMode)
 	}
 	if err == nil {
 		s.written.info, err = f.Stat()

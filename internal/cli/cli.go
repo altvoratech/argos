@@ -44,6 +44,9 @@ func Run(args []string) error {
 	if helpWord(args[0]) {
 		return showHelp(args[1:])
 	}
+	if args[0] == "project" || args[0] == "user" {
+		return scoped(args[0], args[1:])
+	}
 	if args[0] == "--version" {
 		fmt.Println("argos", Version)
 		return nil

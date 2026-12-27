@@ -121,11 +121,18 @@ func ContextChanges(plan *setup.Plan, r *docscan.Report) ([]string, error) {
 	next, stop := iter.Pull2(inputs(r))
 	defer stop()
 	name, digest, more := next()
+	excluded := 0
 	for line := range bytes.Lines(before) {
 		path, hash, ok := bytes.Cut(bytes.TrimSuffix(line, []byte("\n")), []byte("\t"))
 		old := string(path)
-		if !ok || !docscan.SafePath(old) || len(hash) != 0 && len(hash) != 64 {
+		if !ok || len(hash) != 0 && len(hash) != 64 {
 			return []string{"Invalid per-file baseline. Refresh the scan to compare paths."}, nil
+		}
+		if !docscan.SafePath(old) {
+			// Old inventories include installed skill trees. Never print
+			// newly excluded paths, or claim these files were deleted.
+			excluded++
+			continue
 		}
 		for more && name < old {
 			details = append(details, "Added: "+name)
@@ -145,6 +152,9 @@ func ContextChanges(plan *setup.Plan, r *docscan.Report) ([]string, error) {
 	for more {
 		details = append(details, "Added: "+name)
 		name, digest, more = next()
+	}
+	if excluded != 0 {
+		details = append(details, fmt.Sprintf("No longer counted as project files: %d (inventory exclusions changed)", excluded))
 	}
 	if len(details) == 0 {
 		details = append(details, "The guide and generated references do not match the same scan.")

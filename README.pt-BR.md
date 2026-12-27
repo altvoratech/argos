@@ -20,6 +20,8 @@
 
 O **Argos** confere mudanças antes que entrem no Git e ações antes que um agente conectado as execute. Conecte o agente uma vez para sua conta ou apenas em um repositório. As proteções básicas dos agentes funcionam sem configuração. Cada projeto pode acrescentar regras no `argos.toml`.
 
+Comece com `argos project` para este repositório ou `argos user` para os hooks da conta. Depois de uma migração, use `argos project update` para [revisar regras e arquivar skills](docs/usage.md#reviewing-a-project-after-a-migration).
+
 ## O que ele confere
 
 **Documentação:** [encontre referências quebradas e documentos afetados por uma mudança](docs/usage.md#argos-docs). Se quiser, compartilhe com o próximo agente um guia do projeto, as mudanças recentes e as decisões que você confirmar. O Souei pode acrescentar o impacto nas dependências e a comparação entre análises anteriores.

@@ -83,10 +83,10 @@ func runDocs(flags *flag.FlagSet, args []string) error {
 	}
 	fmt.Printf("Documents: %d active, %d historical, %d generated. Project files: %d.\n", counts["active"], counts["historical"], counts["generated"], len(r.Paths))
 	fmt.Printf("Missing required files: %d. Broken active references: %d. Review candidates: %d.\n", len(r.Missing), len(r.Broken), len(r.Review))
-	fmt.Println("Project context:", state)
+	fmt.Println("Project context:", projectContextHint(state, needsContext(c)))
 	if action == "status" {
-		if state == skills.NoContext {
-			fmt.Println("To generate project references: argos skill update --scan")
+		if state == skills.NoContext && !needsContext(c) {
+			fmt.Println("To configure project references: argos project setup skills (choose context)")
 		}
 		if state == skills.StaleContext || state == skills.NoContext && needsContext(c) {
 			details, err := skills.ContextChanges(plan, r)
@@ -102,7 +102,7 @@ func runDocs(flags *flag.FlagSet, args []string) error {
 		for _, d := range r.Documents {
 			fmt.Printf("%-10s %.12s  %s\n", d.Kind, d.Digest, check.Clean(d.Path))
 		}
-		fmt.Println("For optional rule proposals: argos setup docs")
+		fmt.Println("To review existing rules: argos project update. For new documentation rules: argos project setup docs")
 	}
 	if action == "summary" || action == "report" || *since != "" {
 		printChanges(r, action == "summary")
@@ -144,6 +144,13 @@ func runDocs(flags *flag.FlagSet, args []string) error {
 		return Status(check.Warning)
 	}
 	return nil
+}
+
+func projectContextHint(state string, required bool) string {
+	if state == skills.StaleContext || state == skills.NoContext && required {
+		return state + "; run: argos project update"
+	}
+	return state
 }
 
 func needsContext(c *config.Config) bool {

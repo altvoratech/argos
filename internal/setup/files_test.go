@@ -1,9 +1,12 @@
 package setup
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -296,5 +299,160 @@ func TestReadLimitAndUnchangedFile(t *testing.T) {
 	}
 	if !os.SameFile(before, checkFile(t, file, "data")) {
 		t.Fatal("rewrote an unchanged file")
+	}
+}
+
+func TestReviewBackupRoundTrip(t *testing.T) {
+	root, home := t.TempDir(), t.TempDir()
+	const file = "reviews/first"
+	const guide = ".agents/skills/argos/SKILL.md"
+	const script = ".claude/skills/build-v2/.assets/run"
+	const doc = ".agents/skills/old/SKILL.md"
+	seed := New(root)
+	put(t, seed, "argos.toml", "old config")
+	put(t, seed, script, "run this")
+	put(t, seed, doc, "")
+	if err := seed.Apply(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(root, script), 0o751); err != nil {
+		t.Fatal(err)
+	}
+
+	p, store := New(root), NewUser(home)
+	for _, name := range []string{"argos.toml", script, doc} {
+		if _, err := p.ReadLimit(name, 1024); err != nil {
+			t.Fatal(err)
+		}
+		if name != "argos.toml" {
+			if err := p.Remove(name); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	put(t, p, "argos.toml", "new config")
+	put(t, p, guide, "new guide")
+	if err := p.PlanReviewBackup(store, file); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Apply(); err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(home, file)
+	if info, err := os.Stat(backup); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("snapshot permissions: %v, %v", info, err)
+	}
+	if err := p.PlanReviewBackup(NewUser(home), file); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("reused review snapshot: %v", err)
+	}
+	if err := p.Apply(); err != nil {
+		t.Fatal(err)
+	}
+
+	// A user-created replacement must be protected even if it is empty.
+	if err := os.WriteFile(filepath.Join(root, doc), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	restore := New(root)
+	if _, err := restore.PlanReviewRestore(NewUser(home), file); err == nil {
+		t.Fatal("accepted a recreated skill")
+	}
+	for path := range restore.Pending() {
+		t.Fatalf("partial rollback planned for %s", path)
+	}
+	if err := os.Remove(filepath.Join(root, doc)); err != nil {
+		t.Fatal(err)
+	}
+	paths, err := restore.PlanReviewRestore(NewUser(home), file)
+	if err != nil || !slices.Equal(paths, []string{"argos.toml", script, doc, guide}) {
+		t.Fatalf("restore preview: %v, %v", paths, err)
+	}
+	if err := restore.Apply(); err != nil {
+		t.Fatal(err)
+	}
+	checkFile(t, filepath.Join(root, "argos.toml"), "old config")
+	checkFile(t, filepath.Join(root, doc), "")
+	if mode := checkFile(t, filepath.Join(root, script), "run this").Mode().Perm(); mode != 0o751 {
+		t.Fatalf("restored script mode: %o", mode)
+	}
+	if _, err := os.Stat(filepath.Join(root, guide)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("new guide still present: %v", err)
+	}
+}
+
+func TestReviewRejectsEditedOutputAndCorruptBackup(t *testing.T) {
+	root, home := t.TempDir(), t.TempDir()
+	const guide = ".agents/skills/argos/references/documentation.md"
+	p, store := New(root), NewUser(home)
+	put(t, p, guide, "generated")
+	if err := p.PlanReviewBackup(store, "review"); err != nil {
+		t.Fatal(err)
+	}
+	for _, plan := range []*Plan{store, p} {
+		if err := plan.Apply(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restore := New(root)
+	if _, err := restore.PlanReviewRestore(NewUser(home), "review"); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, guide)
+	if err := os.WriteFile(path, []byte("my edits"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := restore.Apply(); err == nil {
+		t.Fatal("deleted a guide edited after preview")
+	}
+	if _, err := New(root).PlanReviewRestore(NewUser(home), "review"); err == nil {
+		t.Fatal("accepted an edited guide")
+	}
+	checkFile(t, path, "my edits")
+	if err := os.WriteFile(path, []byte("generated"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(home, "review")
+	if err := os.Chmod(backup, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(root).PlanReviewRestore(NewUser(home), "review"); err == nil {
+		t.Fatal("accepted a public backup")
+	}
+	if err := os.Chmod(backup, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data[len(data)-1] ^= 1
+	if err := os.WriteFile(backup, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(root).PlanReviewRestore(NewUser(home), "review"); err == nil {
+		t.Fatal("accepted a corrupted backup")
+	}
+}
+
+func TestReviewRejectsUnsafeArchiveEntries(t *testing.T) {
+	root, home := t.TempDir(), t.TempDir()
+	if err := os.Symlink(t.TempDir(), filepath.Join(root, ".claude")); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{
+		".git/config", ".agents/skills/bad--name/SKILL.md", ".agents/skills/foo/../bar/x",
+		".agents/skills/foo/.git/config", `.agents/skills/foo/..\other`, ".claude/skills/foo/SKILL.md",
+	} {
+		var data bytes.Buffer
+		if err := json.NewEncoder(&data).Encode(reviewEntry{Path: path, Before: []byte("old"), Mode: 0o600}); err != nil {
+			t.Fatal(err)
+		}
+		data.WriteString(reviewChecksum(root, "review", data.Bytes()))
+		if err := os.WriteFile(filepath.Join(home, "review"), data.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := New(root).PlanReviewRestore(NewUser(home), "review"); err == nil {
+			t.Errorf("accepted unsafe archive path %q", path)
+		}
 	}
 }

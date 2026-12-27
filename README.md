@@ -20,6 +20,8 @@
 
 **Argos** checks changes before they enter Git and actions before a connected agent executes them. Connect an agent once for your account or just for one checkout. Built-in agent checks work without configuration. Each project can add rules in `argos.toml`.
 
+Start with `argos project` for this checkout or `argos user` for account hooks. After a migration, [review rules and retire skills](docs/usage.md#reviewing-a-project-after-a-migration) with `argos project update`.
+
 ## What it checks
 
 **Documentation:** [Find missing references and documents affected by a change](docs/usage.md#argos-docs). Optionally share a project guide, recent changes and decisions you confirm with the next agent. Souei can add dependency impact and saved scan comparisons.

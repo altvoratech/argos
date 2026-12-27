@@ -1015,7 +1015,7 @@ func (i *inspection) argos(c command) {
 	for word, args := c.binary, c.args; ; {
 		match := isArgos(word)
 		if !match && strings.ContainsRune(word, '/') && len(args) > 0 &&
-			(slices.Contains([]string{"guard", "allow", "readonly", "skill", "docs", "init", "update", "setup", "uninstall", "connect", "--"}, args[0]) ||
+			(slices.Contains([]string{"guard", "allow", "readonly", "skill", "docs", "init", "update", "setup", "uninstall", "connect", "project", "user", "--"}, args[0]) ||
 				scopeFlag(args[0]) != "") {
 			path, err := canonical(c.cwd, word)
 			match = err == nil && isArgos(path)
@@ -1055,6 +1055,9 @@ func (i *inspection) argosAction(c command, args []string) {
 	user := false
 	for len(args) > 0 {
 		scope := scopeFlag(args[0])
+		if args[0] == "project" || args[0] == "user" {
+			scope = args[0]
+		}
 		if scope == "" && args[0] != "--" {
 			break
 		}
@@ -1073,6 +1076,9 @@ func (i *inspection) argosAction(c command, args []string) {
 	switch args[0] {
 	case "guard", "":
 		i.add(Deny, "self-defense", "Only agent hooks may send events to Argos.", c.head)
+		return
+	case "restore":
+		i.add(Deny, "self-defense", "Only the user restores project rules and skills in a separate terminal.", c.head)
 		return
 	case "setup", "uninstall", "connect", "update":
 		if len(args) > 1 && slices.Contains([]string{"help", "--help", "-h"}, args[1]) ||

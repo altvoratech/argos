@@ -40,6 +40,14 @@ Run `go test -race ./internal/docscan ./internal/cli ./internal/config ./interna
 5. In `argos setup skills`, choose `context`, the two write rules and freshness checks. Decline the final preview first: no files or Souei scans should result. Confirm, then run `argos validate`, `argos doctor` and `argos skill check`. The first scan must reflect the new settings, not the previous configuration.
 6. Change a Markdown document and add a source path. `argos docs status` should identify both and `doctor` should fail if freshness is required. Choose local refresh in `argos update --backup`, then `argos update --rollback`. The previous context should be restored without changing the source or Markdown edits. The next protected write still requires a current scan.
 
+## Project review and account hooks
+
+Use a disposable checkout and a temporary home. Run `go test ./internal/cli ./internal/config ./internal/setup ./internal/policy ./internal/docscan ./internal/skills` for scope isolation, policy changes, skill retirement, backup conflicts and context freshness.
+
+1. Install only a user hook. `argos project` should identify its scope. `argos project update --hooks` must not install another copy. `argos user update` must leave the project alone.
+2. Move a tracked directory referenced by a rule. Add a spare skill containing a broken link. `argos project` should report the unmatched rule; `argos docs status` should not count skill manuals as project documentation.
+3. Cancel `argos project update` with `q`. Repeat, retarget the rule and select the spare skill. Confirm in your own terminal. Check `argos skill check` and the Git index. Restore with the printed ID and compare the original rules, guide and skill assets. Repeat with a conflicting edit: restoration must refuse to overwrite it.
+
 ## Documents that change together
 
 | Changed | Must also change |

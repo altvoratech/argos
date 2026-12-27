@@ -128,7 +128,7 @@ func TestChangesNoCheckout(t *testing.T) {
 	if err != nil || set.Git {
 		t.Fatalf("expected a plain project: %+v, %v", set, err)
 	}
-	wantNames(t, set.Paths, ".agents/skills/user/SKILL.md", "dir.md", "dir/test.md", "source.go")
+	wantNames(t, set.Paths, "dir.md", "dir/test.md", "source.go")
 	wantNames(t, set.Untracked)
 	if _, err := Changes(t.Context(), root, "HEAD"); err == nil {
 		t.Fatal("a Git base cannot apply to an unversioned project")
@@ -224,13 +224,14 @@ func TestSafePathRejectsUnsafeNames(t *testing.T) {
 		"docs/.Git/config", "docs/.AWS/config", "docs/.env.local", "app.env.prod", "docs/file.p12",
 		"docs/.npmrc", "docs/secret.json", "docs/.git-credentials", "a/secrets.yaml", "service-account.json",
 		"local/credentials.prod.json", "client_secret_app.json", "a/.agents/skills/argos/a.md", "project-map/out/a",
-		"dist/output", "pkg/node_modules/lib",
+		"dist/output", "pkg/node_modules/lib", ".agents/skills/argos-user/SKILL.md",
+		".claude/skills/external/README.md", ".zread/wiki/versions/old/guide.md",
 	} {
 		if SafePath(name) {
 			t.Errorf("unsafe name: %q", name)
 		}
 	}
-	for _, name := range []string{".github/workflows/build.yml", "policy/secret.go", "docs/credentials.md", "docs/building.md", "docs/nested name.md", ".agents/skills/argos-user/SKILL.md"} {
+	for _, name := range []string{".github/workflows/build.yml", "policy/secret.go", "docs/credentials.md", "docs/building.md", "docs/nested name.md", "docs/skills/guide.md"} {
 		if !SafePath(name) {
 			t.Errorf("lost project file: %q", name)
 		}

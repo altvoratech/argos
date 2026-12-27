@@ -8,6 +8,9 @@ First version (0.1.0), pending npm publication.
 
 ### Added
 
+- `argos project` shows local rules, skill requirements and active hook scopes. `argos user` manages account integrations separately.
+- `argos project update` reviews rule scopes, archives selected project skills and refreshes guides in one confirmed change. Undo with `argos project restore ID`. Project documentation scans now skip installed skill manuals and versioned wiki output.
+
 - The `context` option in `argos setup skills` generates both guides and can require them for Markdown writes. `argos update` can refresh an existing scan locally or with Souei, with optional backup and rollback.
 - `argos docs status` explains stale scans by path. `doctor` checks required context, `validate` lists enforcement and agent refusals explain how to recover.
 - `argos docs` finds missing references, shows documentation affected by Git changes and can use existing Souei history. `argos setup docs` proposes project rules for review.

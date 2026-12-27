@@ -26,6 +26,18 @@ func showHelp(topic []string) error {
 		fmt.Println(commandHelp["help"])
 		return nil
 	}
+	if len(topic) > 1 && (topic[0] == "project" || topic[0] == "user") {
+		if _, ok := commandHelp[strings.Join(topic, " ")]; !ok {
+			switch topic[1] {
+			case "setup", "doctor", "connect", "uninstall", "update", "status":
+				return showHelp(topic[:1])
+			case "init", "docs", "skill", "validate", "verify", "impact":
+				if topic[0] == "project" {
+					return showHelp(topic[1:])
+				}
+			}
+		}
+	}
 	key := strings.Join(topic, " ")
 	text, ok := commandHelp[key]
 	if !ok {
@@ -37,10 +49,13 @@ func showHelp(topic []string) error {
 
 const usage = `Argos — project rules for Git and connected coding agents.
 
-First use, at the root of the project:
-  argos init        Creates argos.toml, which says what to protect.
-  argos doctor      Checks the installation and project requirements.
-  argos verify      Checks staged changes against your rules.
+Start with the scope:
+  argos project         This checkout: rules, skills, hooks and next steps.
+  argos project update  Review changed rules and skills, then sync guides.
+  argos user            This account: inspect hooks for all projects.
+  argos user update     Refresh account hooks only. No project changes.
+
+New project? Run argos project setup. Before committing: argos project verify.
 
 Usage: argos <command> [options]
 
@@ -85,6 +100,49 @@ const commonOptions = `
   -h, --help      Shows this help.`
 
 var commandHelp = map[string]string{
+	"project": `Usage: argos project [action]
+
+This checkout only. No action shows status, including hooks from both scopes.
+  setup [section]     Choose rules, context, integrations, Git hooks or CI.
+  update [--souei]    Review rules and archive skills; refresh existing guides.
+  update --hooks      Refresh existing project hooks and the guide.
+  restore ID          Undo a project review from its private backup.
+  doctor              Diagnose setup. Use validate for configuration only.
+  verify              Check staged files against the saved project rules.
+  impact              Inspect affected files with Souei, without changing rules.
+  docs status         Explain stale context. Use docs report for references.
+  skill list          List installed project skills.
+  setup agents        Add local hooks or review duplicate project hooks.
+  uninstall [agent]   Remove project hooks only.
+
+For global agent hooks: argos user. For details: argos help project update`,
+	"project status": `Usage: argos project [status]
+Show local rules, skill checks, context and hook scopes without writing.
+Use argos project update to review changes.`,
+	"project update": `Usage: argos project update [--souei]
+
+Select numbered items to change rule scopes, remove obsolete rules or
+archive skill files. Enter selects nothing and only refreshes existing
+guides. Type q to cancel. No missing path or unused skill is auto-removed.
+Review the plan in your own terminal; type apply to confirm. Backups
+are private, not encrypted. Undo with argos project restore ID.
+--souei runs the installed scanner only after confirmation.
+For installed hooks use argos user update or argos project update --hooks
+[--backup | --rollback]. The latter is the original project update flow.`,
+	"project restore": `Usage: argos project restore ID
+Undo one confirmed project update in the same checkout. Use the ID printed
+by that update. Conflicting edits stop restoration. Type restore to confirm.`,
+	"user": `Usage: argos user [action]
+
+Account hooks across ALL projects. No action shows status.
+  setup                  Choose new global agent hooks.
+  update [--backup]      Refresh installed global hooks only.
+  update --rollback      Restore the previous account backup.
+  doctor                 Check the account and compare project hooks.
+  connect AGENT          Connect claude, omp or pi for this account.
+  uninstall [AGENT]      Remove global hooks.
+
+Never changes project rules or skills. For those: argos project update.`,
 	"help": `Usage: argos help [command [action]]
        argos <command> --help
        argos skill <action> -h
@@ -99,6 +157,8 @@ Examples:
 
 	"update": `Usage: argos update [--user] [--backup | --rollback]
 
+Changing rules or cleaning skills? Use argos project update instead.
+For account hooks: argos user update.
 Without --user, refreshes existing project agent hooks and the generated
 .agents/skills/argos/SKILL.md, if present. Use argos skill update for just
 the guide. With --user, checks only this account's agent integrations.

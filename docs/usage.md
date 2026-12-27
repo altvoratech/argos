@@ -4,14 +4,39 @@
 
 Install the CLI with `npm install --global @altvoratech/argos` or use a native binary. Installation alone does not connect agents. For optional repository checks, start with `argos init`, `argos doctor` and `argos verify` at the Git root. For automatic Git checks, configure [Git hooks](#git-hooks) and CI separately.
 
+## Which command do I need?
+
+| Goal | Command |
+|---|---|
+| See this checkout's rules, skill requirements, hooks and next steps | `argos project` |
+| Set up a new project or add checks | `argos project setup` |
+| Adjust existing rules, retire skills or refresh guides | `argos project update` |
+| Check staged changes without editing rules | `argos project verify` |
+| See agent hooks installed for your account | `argos user` |
+| Refresh those global hooks, not project files | `argos user update` |
+
+Both starting commands are read-only. Use `argos help project` or `argos help user` for the other actions. Don't combine a scope with `--project`, `--user` or `--config`. The original commands still work. The location of the binary does not choose the scope.
+
+### Reviewing a project after a migration
+
+Run `argos project update` in your terminal. It checks the current project again each time. No need to run `impact`, `setup agents`, `docs scan` or `skill update` first or afterwards.
+
+1. Select item numbers separated by spaces. **Enter** selects no policy or skill changes; **q** cancels. A pattern with no current match may protect future files. Argos never retires it on that evidence alone.
+2. For a named rule, keep it, edit the displayed list (comma-separated) or remove the rule. For example, replace an old migration directory with the new one under `verify.frozen`. Targets and stylesheet variables offer removal only. `verify.root` suggestions use tracked paths and absent literal entries; `verify.required` replaces the list. Use `argos project setup docs` for new documentation rules. Edit other fields such as regexes in `argos.toml`.
+3. Select **Archive** only for skills you no longer want. This removes the selected skill's files **including assets** from the checkout and removes its name from skill requirements. Removing a missing requirement does not touch files. Review any resulting rule removal or deactivation of skill checks. Optional does not mean unused. The two Argos guides, mirrors, links and external installer lockfiles are not cleaned up. Empty directories may remain.
+4. Review the combined plan. Type `apply` to save. The same review refreshes an existing guide and rescans existing or required context locally. Add `--souei` to explicitly generate context with the installed analyzer after confirmation. Hand-edited generated files are not overwritten.
+5. Keep the printed `argos project restore ID` command. Each change gets a separate private, **unencrypted** backup outside the project, under the user's Argos configuration directory. It may contain the entire previous configuration and skill files. Restore in the same checkout, then type `restore`. Conflicts stop restoration. The review is limited to 512 changed files, 2 MiB each and 16 MiB total.
+
+Local verification uses the **saved** rules in `argos.toml` against **staged** content. Review and stage the files you intend to share yourself. Project review does not change the Git index, agent hooks, package manifests, CI or rules duplicated in external scripts.
+
 ## Agent integrations
 
 Choose **one scope per agent**. No integration is selected by default. Detection checks `PATH` and existing hook files; it does not launch an agent. A tool opened by an IDE can still be selected if it is not on `PATH`.
 
 | Scope | Install | Inspect | Refresh | Disconnect |
 |---|---|---|---|---|
-| Only this Git checkout | `argos setup agents` | `argos doctor` | `argos update` | `argos uninstall --project` |
-| All projects of the current user | `argos setup --user` | `argos doctor --user` | `argos update --user` | `argos uninstall --user` |
+| Only this Git checkout | `argos project setup agents` | `argos project doctor` | `argos project update --hooks` | `argos project uninstall` |
+| All projects of the current user | `argos user setup` | `argos user doctor` | `argos user update` | `argos user uninstall` |
 
 Run these commands in your own terminal. `--user` is never inferred from a global binary. The user wizard works outside Git, without `argos.toml`. It does not create a project file, install packages or modify Git hooks. `argos init --user` is a different command: it creates a monitoring configuration, not agent connections.
 
@@ -122,7 +147,9 @@ These commands inspect the **working tree** without moving, editing or staging d
 | `argos docs summary` | Up to ten paths per Git group, including staged, unstaged and nonignored untracked changes, and one review lead per document |
 | `argos docs decide` | In your own terminal, record a short, non-sensitive decision in the scanned guide's references |
 
-The inventory covers UTF-8 Markdown, MDX and HTML up to 2 MiB. It skips links on disk, binary documents, common build and credential paths, and its own generated skill directories. Without Git it walks the project and reports that commit history is unavailable. Links are local file references, not checks of anchors, web pages or routes. Recognizable paths in backticks are additional hints; examples and commands can be ambiguous. Archive, legacy and changelog paths count as historical. Generated names and generation notices mark derived documents. Missing references in these two groups are review items, not failures. A reference to a changed file or a `verify.together` match is not proof of an error.
+The inventory covers UTF-8 Markdown, MDX and HTML up to 2 MiB. It skips links on disk, binary documents, common build and credential paths, skill trees in `.agents/skills` and `.claude/skills`, and `.zread/wiki/versions`. This affects project context, not skill discovery or Git checks. Refresh older scans once with `argos project update` if the inventory changed.
+
+Without Git it walks the project and reports that commit history is unavailable. Links are local file references, not checks of anchors, web pages or routes. Recognizable paths in backticks are additional hints; examples and commands can be ambiguous. Archive, legacy and changelog paths count as historical. Generated names and generation notices mark derived documents. Missing references in these two groups are review items, not failures. A reference to a changed file or a `verify.together` match is not proof of an error.
 
 Detailed comparisons use the most recent generated project map, not the Git index. After upgrading from a guide that has only an aggregate fingerprint, refresh once to enable per-file explanations. The map contains a compressed list of inventory paths and hashes for documents and configuration. Review it before sharing: compression does not hide filenames. It stores no source text or historical versions.
 

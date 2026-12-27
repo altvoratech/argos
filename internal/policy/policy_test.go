@@ -60,6 +60,14 @@ func (want table) verify(t *testing.T, c Call, rules Rules) {
 	}
 }
 
+func TestExplicitScopes(t *testing.T) {
+	table{
+		"allow":             {"argos project", "argos user", "argos project status", "argos project update --help", "argos project docs status"},
+		"deny self-defense": {"argos project update", "argos project restore abc", "npx argos project update --souei", "argos user connect omp", "argos user update", "argos project docs decide", "argos project setup skills", "argos project uninstall pi"},
+		"ask guard-config":  {"argos project skill update --scan"},
+	}.verify(t, checkout(t), Rules{})
+}
+
 func TestProjectDocumentationCommands(t *testing.T) {
 	table{
 		"allow":             {"argos docs summary", "argos docs decide --help", "argos docs check", "argos skill check"},

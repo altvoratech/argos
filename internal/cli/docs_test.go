@@ -78,7 +78,7 @@ func TestScannedGuideDoesNotApproveDrift(t *testing.T) {
 	docsRun(t, "skill", "update")
 	guided(t, "\n", "update")
 	for _, cmd := range []string{"skill", "docs"} {
-		if out, err := output(t, cmd, "check"); !errors.Is(err, Status(check.Warning)) || !strings.Contains(out, "--scan") {
+		if out, err := output(t, cmd, "check"); !errors.Is(err, Status(check.Warning)) || !strings.Contains(out, "outdated") || !strings.Contains(out, "argos project update") {
 			t.Fatalf("%s did not report stale context: %s %v", cmd, out, err)
 		}
 	}

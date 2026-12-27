@@ -150,7 +150,7 @@ func projectSkill(root, action string) error {
 			return err
 		}
 		if state == skills.StaleContext || state == skills.NoContext && needsContext(c) {
-			fmt.Println("Project context:", state)
+			fmt.Println("Project context:", projectContextHint(state, needsContext(c)))
 			return Status(check.Warning)
 		}
 	}
