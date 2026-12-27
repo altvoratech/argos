@@ -56,6 +56,43 @@ func TestUpdateBackupRestoresOnlyItsScope(t *testing.T) {
 	noSetupFile(t, settings)
 }
 
+func TestUpdateScanRespectsConsentAndRollback(t *testing.T) {
+	project(t, "version=1\n[verify]\n")
+	isolatedHome(t)
+	docsWrite(t, "README.md", "before")
+	docsRun(t, "skill", "update", "--scan")
+	files := append(skills.ContextPaths(), skills.GeneratedPath)
+	old := make(map[string][]byte)
+	for _, path := range files {
+		old[path] = setupFile(t, path)
+	}
+	docsWrite(t, "README.md", "after")
+	docsWrite(t, "new.md", "new")
+	for _, input := range []string{"\n", "2\nn\n", "3\nq\n"} {
+		guided(t, input, "update")
+		if !bytes.Equal(old[skills.GeneratedPath], setupFile(t, skills.GeneratedPath)) {
+			t.Fatal("context refreshed without confirmation")
+		}
+	}
+	guided(t, "local\ny\n", "update", "--backup")
+	docsRun(t, "skill", "check")
+	if bytes.Equal(old[skills.ReconcilePath], setupFile(t, skills.ReconcilePath)) {
+		t.Fatal("reconciliation skill not refreshed")
+	}
+	guided(t, "2\ny\n", "update", "--backup") // no change must not replace backup
+	guided(t, "y\n", "update", "--rollback")
+	for _, path := range files {
+		if !bytes.Equal(old[path], setupFile(t, path)) {
+			t.Errorf("rollback left a mixed context at %s", path)
+		}
+	}
+	if err := os.Remove(skills.ReconcilePath); err != nil {
+		t.Fatal(err)
+	}
+	guided(t, "", "update")
+	noSetupFile(t, skills.ReconcilePath)
+}
+
 func TestUpdateBackupFailureAndRollbackConflicts(t *testing.T) {
 	newRepo(t, "")
 	home := isolatedHome(t)

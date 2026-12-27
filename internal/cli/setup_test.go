@@ -101,6 +101,94 @@ func TestSetupSkillScopesAndExistingConfiguration(t *testing.T) {
 	}
 }
 
+func TestSetupContextOptionalChecksAndFreshness(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	doctorFile(t, "go.mod", "module example\n", 0o600)
+	doctorFile(t, "README.md", "first", 0o600)
+	const choices = "context\nn\ny\nsource\ny\ny\ndeny\ny\n"
+	out := guided(t, choices+"n\n", "setup", "skills")
+	if !strings.Contains(out, "guard.skills.check_context = true") || !strings.Contains(out, "skill/documentation") {
+		t.Fatal(out)
+	}
+	noSetupFile(t, config.FileName)
+	noSetupFile(t, ".agents")
+	guided(t, choices+"y\n", "setup", "skills")
+	c, err := config.Load(config.FileName)
+	if err != nil || c.Guard == nil || c.Guard.Skills == nil {
+		t.Fatalf("missing settings: %v", err)
+	}
+	s := c.Guard.Skills
+	if !s.CheckContext || !s.Enabled || s.OnMissing != "deny" || len(s.Require) != 2 ||
+		!s.Require[0].FileSet.Match("src/feature.go") || !s.Require[1].FileSet.Match("notes/file.mdx") ||
+		strings.Join(s.Require[1].Skills, " ") != "argos argos-reconcile" || c.Verify.Structure {
+		t.Fatalf("unexpected rules: %+v", s)
+	}
+	if !strings.Contains(docsRun(t, "validate"), "guard.skills.check_context") {
+		t.Fatal("validate omitted context enforcement")
+	}
+	docsRun(t, "skill", "check")
+	if out := docsRun(t, "doctor"); !strings.Contains(out, "ok Project context: current") {
+		t.Fatal(out)
+	}
+	doctorFile(t, "README.md", "second", 0o600)
+	if out, err := output(t, "doctor"); err == nil || !strings.Contains(out, "error Project context: outdated") {
+		t.Fatalf("doctor did not identify stale required context: %v %s", err, out)
+	}
+	guided(t, "3\nn\nn\n\ny\ny\n", "setup", "skills")
+	docsRun(t, "skill", "check")
+	cfg := string(setupFile(t, config.FileName))
+	if strings.Count(cfg, `name = "documentation"`) != 1 {
+		t.Fatalf("duplicated documentation rule: %s", cfg)
+	}
+	if err := os.Remove(skills.GeneratedPath); err != nil {
+		t.Fatal(err)
+	}
+	if out := docsRun(t, "docs", "status"); !strings.Contains(out, "Missing: "+skills.GeneratedPath) {
+		t.Fatal(out)
+	}
+}
+
+func TestSetupDocsOnlyScansAfterConsent(t *testing.T) {
+	project(t, "version=1\n[verify]\nrequired=[]\n")
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	marker := filepath.Join(bin, "ran")
+	t.Setenv("SCAN_MARKER", marker)
+	doctorFile(t, filepath.Join(bin, "souei"), "#!/bin/sh\necho invoked > \"$SCAN_MARKER\"\nexit 1\n", 0o700)
+	const consent = "y\ny\nn\n"
+	guided(t, consent+"n\n", "setup", "docs")
+	noSetupFile(t, marker)
+	noSetupFile(t, ".agents")
+	stdin(t, consent+"y\n")
+	if _, err := output(t, "setup", "docs"); err == nil {
+		t.Fatal("accepted failed analyzer")
+	}
+	noSetupFile(t, ".agents")
+	if !strings.Contains(string(setupFile(t, marker)), "invoked") {
+		t.Fatal("did not run opted-in scanner")
+	}
+	guided(t, "y\nn\nn\ny\n", "setup", "docs")
+	docsRun(t, "skill", "check")
+	if strings.Contains(string(setupFile(t, config.FileName)), "guard.skills") {
+		t.Fatal("guide generation alone activated enforcement")
+	}
+}
+
+func TestSetupDocsProjectsNewRulesIntoSameScan(t *testing.T) {
+	r := newRepo(t, `links=true # preserved`)
+	r.write("README.md", "initial")
+	guided(t, "n\ny\ny\nn\ny\ny\nask\ny\ny\n", "setup", "docs")
+	docsRun(t, "skill", "check")
+	doc := string(setupFile(t, skills.GeneratedPath))
+	if !strings.Contains(doc, "skill/documentation") || !strings.Contains(doc, "Required files: `README.md`") {
+		t.Fatal(doc)
+	}
+	if !strings.Contains(string(setupFile(t, config.FileName)), "# preserved") {
+		t.Fatal("lost configuration comments")
+	}
+}
+
 func TestSetupAgentsAndSoueiAreIndependent(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	newRepo(t, "# original")

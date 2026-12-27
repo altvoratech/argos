@@ -22,6 +22,8 @@
 
 ## What it checks
 
+**Documentation:** [Find missing references and documents affected by a change](docs/usage.md#argos-docs). Optionally share a project guide, recent changes and decisions you confirm with the next agent. Souei can add dependency impact and saved scan comparisons.
+
 **Git:** Argos reads the staged content for a commit and checks each outgoing commit on push. It reports the rule and the file without printing secrets.
 
 ```text

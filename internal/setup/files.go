@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"iter"
 	"os"
 	"path"
 	"strings"
@@ -88,6 +89,30 @@ func (p *Plan) load(rel string, limit int64) (snapshot, error) {
 		defer dir.Close()
 	}
 	return read(dir, rel, limit)
+}
+
+// Result reads the bytes that will be present after a successful Apply.
+func (p *Plan) Result(rel string) ([]byte, error) {
+	if c := p.lookup(rel); c != nil {
+		if c.remove {
+			return nil, nil
+		}
+		if c.after != nil {
+			return bytes.Clone(c.after), nil
+		}
+	}
+	return p.Read(rel)
+}
+
+// Pending lists planned writes (true) and removals (false), not preview inputs.
+func (p *Plan) Pending() iter.Seq2[string, bool] {
+	return func(yield func(string, bool) bool) {
+		for _, c := range p.files {
+			if (c.after != nil || c.remove) && !yield(c.rel, !c.remove) {
+				return
+			}
+		}
+	}
 }
 
 // Put can create a new file, but only Read authorizes planning a replacement.

@@ -28,6 +28,18 @@ Keep both Git hooks enabled. CI runs only after the push, so rotate any secret t
 
 Run `go test ./internal/cli -run TestInitSeparatesProjectAndMonitoring` to validate both initial configurations and their commented examples. In a temporary project, `argos init` followed by `argos validate` should report secret detection, not a disk. With a temporary `XDG_CONFIG_HOME`, `argos init --user` should create a separate configuration that reports the root disk, not Git checks.
 
+## Documentation and continuity
+
+Run `go test -race ./internal/docscan ./internal/cli ./internal/config ./internal/skills ./internal/guard ./internal/policy ./internal/souei`. In a disposable checkout:
+
+1. Stage a README linking to a nonexistent document. `argos docs check` should exit 1. Create the target without staging it: `docs check` should now see it, while `verify` with links enabled still checks only Git.
+2. Decline `argos setup docs` and check that the configuration is unchanged. Run `argos skill update --scan` twice; the guide should not count its own references. Change a document and expect `argos skill check` to exit 1. A plain guide update must not clear this finding.
+3. Refresh with `--scan`, then run `argos docs decide` in your own terminal. Cancel first, then confirm a harmless decision. A rescan must retain the note; hand edits must stop replacement.
+4. With Souei installed, run `souei scan .` before and after changing an import. Compare `souei history` before and after `argos docs report --souei`. No new record should be added. Without `--souei` the report should also work without the executable.
+
+5. In `argos setup skills`, choose `context`, the two write rules and freshness checks. Decline the final preview first: no files or Souei scans should result. Confirm, then run `argos validate`, `argos doctor` and `argos skill check`. The first scan must reflect the new settings, not the previous configuration.
+6. Change a Markdown document and add a source path. `argos docs status` should identify both and `doctor` should fail if freshness is required. Choose local refresh in `argos update --backup`, then `argos update --rollback`. The previous context should be restored without changing the source or Markdown edits. The next protected write still requires a current scan.
+
 ## Documents that change together
 
 | Changed | Must also change |

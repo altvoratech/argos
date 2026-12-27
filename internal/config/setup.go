@@ -14,10 +14,26 @@ import (
 // SetupOptions changes only the selected settings. Nil pointers, a nil Files
 // slice and an empty OnMissing leave their respective settings alone.
 type SetupOptions struct {
-	Structure *bool
-	Enabled   *bool
-	OnMissing string
-	Files     []string
+	Structure     *bool
+	Enabled       *bool
+	OnMissing     string
+	Files         []string
+	CheckContext  *bool
+	Documentation bool
+
+	// Documentation suggestions only add missing settings and new rules.
+	Root     []string
+	Required []string
+	Together []Together
+}
+
+func (o SetupOptions) Changes() bool {
+	return o.Structure != nil || o.Enabled != nil || o.OnMissing != "" || o.Files != nil ||
+		o.CheckContext != nil || o.Documentation || o.docs()
+}
+
+func (o SetupOptions) docs() bool {
+	return len(o.Root)+len(o.Required)+len(o.Together) != 0
 }
 
 // Configure returns the validated configuration for the setup preview. Work on
@@ -26,7 +42,7 @@ func Configure(data []byte, opts SetupOptions) ([]byte, error) {
 	if opts.Files != nil && len(opts.Files) == 0 {
 		return nil, fmt.Errorf("guard.skills.require/argos: set files")
 	}
-	if opts.Structure != nil || opts.Enabled != nil || opts.OnMissing != "" || opts.Files != nil {
+	if opts.Changes() {
 		// Decode before editing to identify the rule even when name follows files.
 		// Check cross-field constraints after adding the selected tables together.
 		c, err := decode(FileName, bytes.NewReader(data))
@@ -54,17 +70,25 @@ type setupEdit struct {
 func (o SetupOptions) editable(key string, kind unstable.Kind) bool {
 	lower := strings.ToLower(key)
 	switch lower {
-	case "verify", "verify.structure":
+	case "verify":
+		if o.Structure == nil && !o.docs() {
+			return true
+		}
+	case "verify.structure":
 		if o.Structure == nil {
 			return true
 		}
-	case "guard", "guard.skills", "guard.skills.enabled", "guard.skills.on_missing":
-		if o.Enabled == nil && o.OnMissing == "" && o.Files == nil {
+	case "verify.together":
+		if len(o.Together) == 0 {
+			return true
+		}
+	case "guard", "guard.skills", "guard.skills.enabled", "guard.skills.on_missing", "guard.skills.check_context":
+		if o.Enabled == nil && o.OnMissing == "" && o.Files == nil && o.CheckContext == nil && !o.Documentation {
 			return true
 		}
 	case "guard.skills.require", "guard.skills.require.name", "guard.skills.require.files",
 		"guard.skills.require.skills", "guard.skills.require.on":
-		if o.Files == nil {
+		if o.Files == nil && !o.Documentation {
 			return true
 		}
 	default:
@@ -76,7 +100,7 @@ func (o SetupOptions) editable(key string, kind unstable.Kind) bool {
 	switch key {
 	case "guard", "guard.skills", "verify":
 		return kind == unstable.Table
-	case "guard.skills.require":
+	case "guard.skills.require", "verify.together":
 		return kind == unstable.ArrayTable
 	}
 	return true
@@ -84,6 +108,14 @@ func (o SetupOptions) editable(key string, kind unstable.Kind) bool {
 
 func (c *Config) configure(data []byte, requested SetupOptions) ([]byte, error) {
 	opts := requested
+	if c.Verify != nil {
+		if len(opts.Root) != 0 && c.Verify.Root != nil {
+			return nil, fmt.Errorf("verify.root is already configured")
+		}
+		if len(opts.Required) != 0 && c.Verify.Required != nil {
+			return nil, fmt.Errorf("verify.required is already configured")
+		}
+	}
 	argos := -1
 	if opts.Files != nil && c.Guard != nil && c.Guard.Skills != nil {
 		for i, r := range c.Guard.Skills.Require {
@@ -151,6 +183,9 @@ func (c *Config) configure(data []byte, requested SetupOptions) ([]byte, error) 
 		case key == "guard.skills.enabled" && opts.Enabled != nil:
 			edits = setBool(edits, &p, v, *opts.Enabled)
 			opts.Enabled = nil
+		case key == "guard.skills.check_context" && opts.CheckContext != nil:
+			edits = setBool(edits, &p, v, *opts.CheckContext)
+			opts.CheckContext = nil
 		case key == "guard.skills.on_missing" && opts.OnMissing != "":
 			edits = setString(edits, data, v, opts.OnMissing)
 			opts.OnMissing = ""
@@ -173,8 +208,32 @@ func (c *Config) configure(data []byte, requested SetupOptions) ([]byte, error) 
 		}
 		edits = append(edits, setupEdit{at, at, nl + fields})
 	}
+	var checks []string
 	if opts.Structure != nil {
-		add(verify, "[verify]", "structure = "+strconv.FormatBool(*opts.Structure))
+		checks = append(checks, "structure = "+strconv.FormatBool(*opts.Structure))
+	}
+	if len(opts.Root) != 0 {
+		checks = append(checks, "root = ["+fileList(opts.Root)+"]")
+	}
+	if len(opts.Required) != 0 {
+		checks = append(checks, "required = ["+fileList(opts.Required)+"]")
+	}
+	if len(checks) != 0 {
+		add(verify, "[verify]", strings.Join(checks, nl))
+	}
+	for _, rule := range opts.Together {
+		fields := []string{
+			"name = " + strconv.Quote(rule.Name),
+			"when = [" + fileList(rule.When) + "]",
+			"require = [" + fileList(rule.Require) + "]",
+		}
+		if len(rule.Except) != 0 {
+			fields = append(fields, "except = ["+fileList(rule.Except)+"]")
+		}
+		if rule.Message != "" {
+			fields = append(fields, "message = "+strconv.Quote(rule.Message))
+		}
+		add(0, "[[verify.together]]", strings.Join(fields, nl))
 	}
 	var settings []string
 	if opts.Enabled != nil {
@@ -183,11 +242,20 @@ func (c *Config) configure(data []byte, requested SetupOptions) ([]byte, error) 
 	if opts.OnMissing != "" {
 		settings = append(settings, "on_missing = "+strconv.Quote(opts.OnMissing))
 	}
+	if opts.CheckContext != nil {
+		settings = append(settings, "check_context = "+strconv.FormatBool(*opts.CheckContext))
+	}
 	if len(settings) != 0 {
 		add(skills, "[guard.skills]", strings.Join(settings, nl))
 	}
 	if opts.Files != nil {
 		add(0, "[[guard.skills.require]]", `name = "argos"`+nl+`files = [`+fileList(opts.Files)+`]`+nl+`skills = ["argos"]`+nl+`on = ["write"]`)
+	}
+	if opts.Documentation {
+		add(0, "[[guard.skills.require]]", strings.Join([]string{
+			`name = "documentation"`, `files = ["*.md", "*.mdx"]`,
+			`skills = ["argos", "argos-reconcile"]`, `on = ["write"]`,
+		}, nl))
 	}
 	if len(sections) != 0 {
 		at := len(bytes.TrimRight(data, "\r\n"))

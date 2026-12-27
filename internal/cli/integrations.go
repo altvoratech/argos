@@ -148,21 +148,32 @@ func manageAgents(user, remove bool, names []string) error {
 	return confirmAgents(p, changes.Preview, question, "Saved agent settings. Restart the selected agents to apply the changes.", plan)
 }
 
-func confirmAgents(p *prompts, preview []string, question, success string, plans ...*setup.Plan) error {
-	if len(preview) == 0 {
-		fmt.Println("No changes needed.")
-		return nil
-	}
+func (p *prompts) confirm(preview []string, question string) bool {
 	fmt.Println("\nProposed changes:")
 	for _, line := range preview {
 		fmt.Println("  " + check.Clean(line))
 	}
 	if !p.yes(question, false) {
-		if p.err != nil {
-			return endPrompt(p.err)
+		if p.err == nil {
+			p.err = errCancel
 		}
-		return endPrompt(errCancel)
+		return false
 	}
+	return true
+}
+
+func confirmAgents(p *prompts, preview []string, question, success string, plans ...*setup.Plan) error {
+	if len(preview) == 0 {
+		fmt.Println("No changes needed.")
+		return nil
+	}
+	if !p.confirm(preview, question) {
+		return endPrompt(p.err)
+	}
+	return applyPlans(success, plans...)
+}
+
+func applyPlans(success string, plans ...*setup.Plan) error {
 	for _, plan := range plans {
 		if err := plan.Apply(); err != nil {
 			return err

@@ -71,6 +71,7 @@ Run `argos setup` in your own terminal to configure the project without editing 
 
 ```sh
 argos setup skills     # guide, required reads and file patterns
+argos setup docs       # suggested Git rules and optional documentation skills
 argos setup souei      # structure checks
 argos setup agents     # project hooks for Claude Code, Oh My Pi or Pi
 argos setup hooks      # Git commit-msg and pre-push
@@ -80,6 +81,7 @@ argos setup ci         # GitHub Actions for a locked npm project
 The wizard shows the project directory and detects languages from local manifests. Enter keeps the choice in brackets. Answer `y` or `n`, or choose an option by number or name. Review the proposed files and settings, then answer `y` to apply. Enter at the confirmation, `q` at any prompt or closing input leaves files unchanged. Setup does not install dependencies or stage files. A project can still require your approval to commit new top-level directories.
 
 - **Skills:** choose whether to check reads, then `ask` or `deny` when a read is missing. These two settings apply to **all** skill rules. Choose source files, all files (`**`) or comma-separated [file patterns](#verify) such as `src/**, tests/*.go` for the `argos` write rule. The source option shows its patterns before you choose; without a known manifest it suggests `src/**`. Setup offers to keep existing patterns and leaves other rules intact. A new rule needs a guide: if absent, its creation is included in the preview. You can also generate or refresh the guide without enabling checks.
+- **Context:** choose **3 (context)** at the first skill prompt in `argos setup` or `argos setup skills`. This generates both guides and four references. Choose whether to run the installed Souei for this scan, configure the source rule and require both `argos` and `argos-reconcile` before writing Markdown or MDX. Existing documentation rules are preserved. Enabling checks applies to all configured skill rules; you can also keep them inactive. With checks enabled, choose `ask` or `deny` and whether matching Argos rules require current context (`check_context`). Review the settings and files before confirming. The analyzer runs only after confirmation. `argos setup docs` offers the same documentation options after the Git suggestions, without changing source patterns.
 - **Souei:** toggle `verify.structure`. Other `reach` and `variables` rules keep their own Souei requirement. Install the scanner separately if needed. If your guide is out of date afterwards, use `argos update`.
 - **Agents:** use the Git project root. Select new agents individually. Setup skips existing connections. Choosing no skips installation; it does not disconnect existing agents. See [agent integrations](#agent-integrations) for updates, user scope and removal.
 
@@ -105,6 +107,63 @@ In a Git checkout, `doctor` reports each active Git hook as `installed` (matches
 
 `argos doctor --user` inspects agent connections without requiring a project configuration. Run it inside a checkout to compare both scopes. `Argos hook: user` means a user hook was found on disk. It does not prove that a running session has loaded it. After a restart, use the [label on an actual decision](#identifying-the-active-hook) to confirm the source.
 
+`argos doctor` checks project context locally without invoking Souei. Missing, stale or unreadable context is an error when `guard.skills.check_context` is active, otherwise a stale scan is informational. `argos validate` lists that setting when active; it checks configuration, not freshness.
+
+## `argos docs`
+
+These commands inspect the **working tree** without moving, editing or staging documents. They need neither an agent nor an AI service. `argos verify` remains a separate check against Git.
+
+| Command | Result |
+|---|---|
+| `argos docs scan` | Inventory by kind, abbreviated SHA-256 and path |
+| `argos docs status` | Counts and context changes: added or removed paths, modified documentation or configuration, missing or edited generated files |
+| `argos docs check` | Exit 1 for missing active references, missing required project files in scope or stale context; 0 for no findings, 3 on operational failure |
+| `argos docs report` | Locations, changed targets and companion rules that suggest review |
+| `argos docs summary` | Up to ten paths per Git group, including staged, unstaged and nonignored untracked changes, and one review lead per document |
+| `argos docs decide` | In your own terminal, record a short, non-sensitive decision in the scanned guide's references |
+
+The inventory covers UTF-8 Markdown, MDX and HTML up to 2 MiB. It skips links on disk, binary documents, common build and credential paths, and its own generated skill directories. Without Git it walks the project and reports that commit history is unavailable. Links are local file references, not checks of anchors, web pages or routes. Recognizable paths in backticks are additional hints; examples and commands can be ambiguous. Archive, legacy and changelog paths count as historical. Generated names and generation notices mark derived documents. Missing references in these two groups are review items, not failures. A reference to a changed file or a `verify.together` match is not proof of an error.
+
+Detailed comparisons use the most recent generated project map, not the Git index. After upgrading from a guide that has only an aggregate fingerprint, refresh once to enable per-file explanations. The map contains a compressed list of inventory paths and hashes for documents and configuration. Review it before sharing: compression does not hide filenames. It stores no source text or historical versions.
+
+`--since REV` selects the base commit for the net comparison to HEAD. By default `summary` and `report` use the commit from the last explicit skill scan when available; other comparisons show the latest commit against its first parent. Local changes are always separate. Use `--since HEAD` to focus on uncommitted work. A deleted or unavailable base requires a new base. A report does not infer decisions, pending tasks or test results from commit messages.
+
+`--souei` opts into **running the installed Souei** on a trusted project. No installation is automatic. A temporary map adds transitive dependents to the review. When `souei/out/souei.db` exists, Argos also reads the latest saved scan and compares the last two local scans if available. Counts can include interface changes. That comparison is historical, not a live diff. No snapshots are added by Argos, and no new database is required. Without the flag, the documentation commands do not run Souei, even if structural verification is enabled.
+
+For policy suggestions run `argos setup docs` explicitly. It offers a root allowlist, required conventional documents, paired README translations and a source-to-changelog rule when applicable. It skips untracked files in Git, does not suggest a root outside Git and preserves existing settings. Review each proposal, then confirm the combined change to `argos.toml`. Enter declines. Neither scanning nor adding a path to the root allowlist requires agents to read anything.
+
+### Context across sessions
+
+```sh
+argos skill update --scan          # create or refresh the project guide and references
+argos docs summary                 # what changed since that scan?
+argos docs report --souei          # optional dependency and history evidence
+argos skill update --scan --souei  # explicitly include Souei in the next guide
+```
+
+A scan needs a project `argos.toml`. It writes the `argos` and `argos-reconcile` skills under `.agents/skills/`. The guide links to `project-map.md`, `documentation.md`, `recent-changes.md` and `decisions.md` under `argos/references/`. The reconciliation skill asks the agent to compare evidence and propose corrections, not to edit automatically. `--since REV` controls the commit comparison stored in the references. Plain `argos skill update` retains the existing scan. To refresh it, use `--scan` or opt in during setup or project update.
+
+Use `argos docs decide` after scanning. Enter one line of up to 500 bytes, review it and type `record` to confirm. Do not include secrets. It appends a project note, not a permission. Rescans preserve decisions. Hand edits stop replacement. Review these files before sharing: they can contain local filenames and decisions. To keep them local, ignore the two generated skill directories. Ignoring a tracked file does not untrack it.
+
+To require a current scan **in addition to** the normal read proof, choose **3 (context)** in `argos setup skills`. Choosing **1 (yes)** configures basic read checks and can refresh the guide, but does not rescan the project. If that changes `argos.toml`, run `argos update` and choose **local** or **souei** to refresh an existing scan.
+
+For manual setup, configure a connected agent, then refresh the scan. For example:
+
+```toml
+[guard.skills]
+enabled = true
+on_missing = "ask"
+check_context = true
+
+[[guard.skills.require]]
+name = "project"
+files = ["src/**"]
+skills = ["argos"]
+on = ["write"]
+```
+
+`check_context` is off by default. It applies only to matching requirements for `argos` or `argos-reconcile`. Missing, unreadable or stale context uses the existing `ask` or `deny` policy. A changed document, path list, configuration or generated reference invalidates the context. Editing an existing source file alone does not. Refresh explicitly and read the updated skill. Only the required skill read is verified, not every reference or the accuracy of a model's interpretation.
+
 ## `argos skill`
 
 To give agents a guide to this project, run `argos init --skill` instead of `argos init`. Combine it with `--souei` only if you want structure checks. In an existing project:
@@ -115,6 +174,7 @@ argos skill preview    # inspect the Markdown before writing
 argos skill init       # create .agents/skills/argos/SKILL.md
 argos skill check      # compare the guide with the current configuration
 argos skill update     # refresh only the generated guide, without prompting
+argos skill update --scan # opt into project references and reconciliation
 ```
 
 The guide follows the [Agent Skills format](https://agentskills.io/specification). It describes the project's checks and restrictions without calling an AI service. It grants no permissions, installs no hooks and does not turn on enforcement. Review it before sharing. Run `check` after changing `argos.toml`: a missing, edited or outdated guide exits with 1; an operational error exits with 3. Argos does not replace a handwritten or locally edited guide. Save your edits separately before regenerating it. `--user` is not a project.
@@ -133,7 +193,9 @@ argos update --user --rollback # restore those files if needed
 
 Omit `--user` for **this project only**: existing agent hooks and the optional `.agents/skills/argos/SKILL.md` generated from `argos.toml`. Use the same project installation that created the hooks. User updates can also follow a moved launcher recorded by user setup. A project dependency cannot manage user hooks.
 
-`update` shows what is current, missing, outdated or needs manual review. Review all paths and confirm once. Enter declines. No changes means no prompt. Missing connections stay missing even when an installation record remains. Edited extensions, incomplete Claude hooks, edited guides or unsafe destinations stop the update. Unrelated Claude settings are preserved. Restart affected agents. Neither scope changes the binary, packages, project rules, Git hooks, CI or the Git index.
+When both scanned skills and their references are installed, choose **skip** (default) to retain the last scan, **local** to refresh without Souei, or **souei** to run the installed analyzer and include saved comparisons. Review the combined preview and confirm once. A failed scan stops the update before any files change. Missing components are not reinstalled; use `argos skill update --scan` to create them. Project `--backup` and `--rollback` include replaced references and the reconciliation skill. Restoring older files does not roll back the working tree, so the restored context can be stale.
+
+`update` shows what is current, missing, outdated or needs manual review. Review all paths and confirm once. Enter declines. If nothing needs updating and you skip scanning, there is no confirmation prompt. Missing connections stay missing even when an installation record remains. Edited extensions, incomplete Claude hooks, edited guides or unsafe destinations stop the update. Unrelated Claude settings are preserved. Restart affected agents. Neither scope changes the binary, packages, project rules, Git hooks, CI or the Git index.
 
 **Optional recovery:** `--backup` saves one previous version per project path and one for the user, under `$XDG_CONFIG_HOME/argos/backups/` (normally `~/.config/argos/backups/`). A confirmed update with changes replaces that scope's previous backup before writing the new files. If saving fails, no target changes. Backups are private files, not encrypted: they can contain the entire Claude settings file, including personal credentials. Never share or commit them.
 
@@ -394,6 +456,7 @@ message = "Consult the migration rules first."
 | `enabled` | `false` | Enforce these rules; requires at least one rule |
 | `on_missing` | `"ask"` | Ask you about this action without a current read. Choose `"deny"` to require a read without prompting. |
 | `on_compact` | `"invalidate"` | Require a fresh read after context compaction; `"off"` keeps the evidence |
+| `check_context` | `false` | Check documentation freshness on matching `argos` or `argos-reconcile` requirements. See `argos docs status` for changes. |
 | `max_age` | `"0s"` | Time from a successful read; zero disables this limit |
 | `max_uses` | `0` | Number of matching tool calls per read; zero disables this limit |
 

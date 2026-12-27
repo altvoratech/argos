@@ -8,6 +8,11 @@ First version (0.1.0), pending npm publication.
 
 ### Added
 
+- The `context` option in `argos setup skills` generates both guides and can require them for Markdown writes. `argos update` can refresh an existing scan locally or with Souei, with optional backup and rollback.
+- `argos docs status` explains stale scans by path. `doctor` checks required context, `validate` lists enforcement and agent refusals explain how to recover.
+- `argos docs` finds missing references, shows documentation affected by Git changes and can use existing Souei history. `argos setup docs` proposes project rules for review.
+- `argos skill update --scan` generates project references and a reconciliation skill. `argos docs decide` records a decision you confirm. Optional `guard.skills.check_context` checks freshness before matching agent actions.
+
 - `argos setup --user` offers to connect new agents across projects. No agent is connected by installation. `argos doctor --user` checks Claude Code, Oh My Pi and Pi for available updates without a project configuration. `argos uninstall --user` and `argos uninstall --project` preview removal of matching connections without uninstalling the CLI.
 - Pi supports one-time approvals in the terminal and project skill checks. Project setup skips agents already connected for the user.
 

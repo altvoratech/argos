@@ -218,7 +218,7 @@ func (i *inspection) named(cwd, name, action string) {
 	if err != nil || i.rules.Project == nil {
 		return
 	}
-	if root, err := gitRoot(path); err == nil {
+	if root, err := GitRoot(path); err == nil {
 		i.skills(cwd, name, path, root, action)
 	}
 }
@@ -249,7 +249,7 @@ func (i *inspection) skills(cwd, name, path, root, action string) {
 		name = filepath.Clean(name)
 	}
 	if name != path {
-		if root, err := gitRoot(filepath.Dir(name)); err == nil {
+		if root, err := GitRoot(filepath.Dir(name)); err == nil {
 			check(root, name)
 		}
 	}

@@ -50,12 +50,13 @@ func (g *Guard) complete(fail func(string, ...any)) {
 
 // Skills only affects connected agents when explicitly enabled.
 type Skills struct {
-	Enabled   bool           `toml:"enabled"`
-	OnMissing string         `toml:"on_missing"`
-	OnCompact string         `toml:"on_compact"`
-	MaxAge    Duration       `toml:"max_age"`
-	MaxUses   int            `toml:"max_uses"`
-	Require   []RequireSkill `toml:"require"`
+	Enabled      bool           `toml:"enabled"`
+	CheckContext bool           `toml:"check_context"`
+	OnMissing    string         `toml:"on_missing"`
+	OnCompact    string         `toml:"on_compact"`
+	MaxAge       Duration       `toml:"max_age"`
+	MaxUses      int            `toml:"max_uses"`
+	Require      []RequireSkill `toml:"require"`
 }
 
 // RequireSkill asks for every listed skill before a matching file operation.
@@ -96,6 +97,7 @@ func (s *Skills) complete(fail func(string, ...any)) {
 		fail("guard.skills: add at least one [[guard.skills.require]]")
 	}
 	names := map[string]bool{}
+	hasArgos := false
 	for i := range s.Require {
 		r := &s.Require[i]
 		at := "guard.skills.require/" + r.Name
@@ -116,6 +118,7 @@ func (s *Skills) complete(fail func(string, ...any)) {
 				fail("%s: use distinct skill names with lowercase letters, digits and single hyphens", at)
 			}
 			seen[name] = true
+			hasArgos = hasArgos || name == "argos" || name == "argos-reconcile"
 		}
 		if r.On == nil {
 			r.On = []string{"write"}
@@ -128,6 +131,9 @@ func (s *Skills) complete(fail func(string, ...any)) {
 				fail("%s: on accepts read and write", at)
 			}
 		}
+	}
+	if s.Enabled && s.CheckContext && !hasArgos {
+		fail("guard.skills.check_context needs a rule requiring argos or argos-reconcile")
 	}
 }
 

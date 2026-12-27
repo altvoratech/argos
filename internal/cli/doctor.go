@@ -118,6 +118,25 @@ func runDoctor(flags *flag.FlagSet, args []string) error {
 				}
 			}
 		}
+		// Only inspect local inputs. Never run Souei to diagnose a guide.
+		file, _ := filepath.Abs(c.Path)
+		project, _ := filepath.Abs(root)
+		if file == filepath.Join(project, config.FileName) && !isHome(project) {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			state, err := skills.ContextState(ctx, project, nil)
+			if err != nil {
+				state = "cannot inspect project context; see: argos docs status"
+			}
+			if needsContext(c) {
+				if state == skills.NoContext {
+					state += "; run: argos skill update --scan"
+				}
+				report("Project context", state == skills.Current, state)
+			} else if state != skills.NoContext {
+				fmt.Println("optional Project context:", state)
+			}
+		}
 		if needsSouei(c.Verify) {
 			program, err := souei.Find(root)
 			if err != nil {

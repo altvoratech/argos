@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -34,6 +35,9 @@ func (needs *requirements) collect(root string, settings *config.Skills) func(st
 			protected := rel == config.FileName || rel == ".claude/settings.json" || rel == ".claude/settings.local.json" ||
 				rel == ".omp" || rel == ".omp/extensions" || rel == ".omp/extensions/argos.ts" || rel == ".claude" ||
 				rel == ".pi" || rel == ".pi/extensions" || rel == ".pi/extensions/argos.ts"
+			if settings.CheckContext {
+				protected = protected || skills.Protect(rel, "argos") || skills.Protect(rel, "argos-reconcile")
+			}
 			for _, rule := range settings.Require {
 				for _, name := range rule.Skills {
 					protected = protected || skills.Protect(rel, name)
@@ -134,8 +138,27 @@ func (s Store) endSkills(event Event) error {
 	})
 }
 
-func (s Store) checkSkills(event Event, needs requirements) []policy.Finding {
+func (s Store) checkSkills(ctx context.Context, event Event, needs requirements) []policy.Finding {
 	var issues []policy.Finding
+	// Inspect the project once per action and outside the session lock.
+	contextIssues := make(map[string]string)
+	for _, r := range needs {
+		if !r.settings.CheckContext || r.name != "argos" && r.name != "argos-reconcile" {
+			continue
+		}
+		if _, seen := contextIssues[r.root]; seen {
+			continue
+		}
+		state, err := skills.ContextState(ctx, r.root, nil)
+		switch {
+		case err != nil:
+			contextIssues[r.root] = "Cannot inspect project context. Run argos docs status and ask the user to resolve the error."
+		case state != skills.Current:
+			contextIssues[r.root] = "Project context is missing or stale. Run argos docs status. Ask the user to refresh it with argos skill update --scan, then reread the required skill."
+		default:
+			contextIssues[r.root] = ""
+		}
+	}
 	err := s.withProofs(event.Session, false, func(all proofs) bool {
 		var spend []string
 		changed := false
@@ -145,7 +168,11 @@ func (s Store) checkSkills(event Event, needs requirements) []policy.Finding {
 			doc, err := skills.Find(r.root, r.name)
 			age := time.Since(p.Read)
 			maxAge, maxUses := r.settings.MaxAge.Duration, r.settings.MaxUses
-			if err == nil && ok && p.Digest == doc.Digest && (!p.Compacted || r.settings.OnCompact == "off") &&
+			var stale string
+			if r.name == "argos" || r.name == "argos-reconcile" {
+				stale = contextIssues[r.root]
+			}
+			if stale == "" && err == nil && ok && p.Digest == doc.Digest && (!p.Compacted || r.settings.OnCompact == "off") &&
 				age >= 0 && (maxAge == 0 || age < maxAge) && (maxUses == 0 || p.Uses < maxUses) {
 				if maxUses > 0 {
 					spend = append(spend, key)
@@ -156,14 +183,16 @@ func (s Store) checkSkills(event Event, needs requirements) []policy.Finding {
 				delete(all, key)
 				changed = true
 			}
-			reason := "No current read of " + doc.Path + "."
+			reason := "Read the entire " + doc.Path + " with the Read tool in this session, then retry the action."
 			if err != nil {
-				reason = "Project skill " + r.name + " is missing or invalid. See: argos doctor."
+				reason = "Project skill " + r.name + " is missing or invalid. Run argos doctor and ask the user to restore the skill before retrying."
+			}
+			if stale != "" {
+				reason = stale
 			}
 			outcome := policy.Ask
 			if r.settings.OnMissing == "deny" {
 				outcome = policy.Deny
-				reason += " This project requires a full read before this action."
 			} else {
 				reason += " The user can approve this action once without recording a read."
 			}

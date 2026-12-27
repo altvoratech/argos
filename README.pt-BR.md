@@ -22,6 +22,8 @@ O **Argos** confere mudanças antes que entrem no Git e ações antes que um age
 
 ## O que ele confere
 
+**Documentação:** [encontre referências quebradas e documentos afetados por uma mudança](docs/usage.md#argos-docs). Se quiser, compartilhe com o próximo agente um guia do projeto, as mudanças recentes e as decisões que você confirmar. O Souei pode acrescentar o impacto nas dependências e a comparação entre análises anteriores.
+
 **Git:** no commit, o Argos lê o conteúdo do stage. No push, confere cada commit que vai sair. Mostra a regra e o arquivo sem revelar segredos.
 
 ```text

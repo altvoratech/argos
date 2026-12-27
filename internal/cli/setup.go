@@ -118,28 +118,34 @@ func runSetup(flags *flag.FlagSet, args []string) error {
 	if len(names) == 1 {
 		topic = names[0]
 	}
-	if len(names) > 1 || !slices.Contains([]string{"", "skills", "souei", "agents", "hooks", "ci"}, topic) {
-		return errors.New("use: argos setup [skills|souei|agents|hooks|ci]")
+	if len(names) > 1 || !slices.Contains([]string{"", "skills", "docs", "souei", "agents", "hooks", "ci"}, topic) {
+		return errors.New("use: argos setup [skills|docs|souei|agents|hooks|ci]")
 	}
 	root, err := skillRoot(true)
 	if err != nil {
 		return err
+	}
+	if topic == "docs" {
+		return setupDocs(root)
 	}
 	return interactive(root, topic, false, false)
 }
 
 // A single plan handles both noninteractive init and the confirmed wizard.
 type projectSetup struct {
-	root   string
-	plan   *setup.Plan
-	before []byte
-	config *config.Config
-	opts   config.SetupOptions
-	guide  bool
-	agents []string
-	remove []string
-	hooks  bool
-	ci     bool
+	root       string
+	plan       *setup.Plan
+	before     []byte
+	config     *config.Config
+	opts       config.SetupOptions
+	guide      bool
+	scan       bool
+	enrich     bool
+	docPreview []string
+	agents     []string
+	remove     []string
+	hooks      bool
+	ci         bool
 }
 
 func newSetup(root string, init bool) (*projectSetup, error) {
@@ -216,7 +222,7 @@ func interactive(root, topic string, init, offer bool) error {
 	if p.err != nil {
 		return endPrompt(p.err)
 	}
-	if !init && s.before == nil && !s.guide && !s.hooks && !s.ci && s.opts.Structure == nil && s.opts.Enabled == nil && (topic != "" || len(s.agents)+len(s.remove) != 0) {
+	if !init && s.before == nil && !s.guide && !s.scan && !s.hooks && !s.ci && !s.opts.Changes() && (topic != "" || len(s.agents)+len(s.remove) != 0) {
 		// Agent hooks also work without an Argos project configuration.
 		s.config = nil
 	}
@@ -237,7 +243,17 @@ func (s *projectSetup) configureSkills(p *prompts, source []string) {
 		settings = s.config.Guard.Skills
 	}
 	enabled := settings != nil && settings.Enabled
-	if want := p.yes("Check skill reads before writes?", enabled); want {
+	def := "no"
+	if enabled {
+		def = "yes"
+	}
+	mode := p.choose("Check skill reads before writes? 1 yes / 2 no / 3 context (both skills, documentation rules and freshness options)", def, "yes", "no", "context")
+	if mode == "context" {
+		s.configureContext(p, source)
+		return
+	}
+	want := mode == "yes"
+	if want {
 		if !enabled {
 			s.opts.Enabled = &want
 		}
@@ -304,7 +320,8 @@ func (s *projectSetup) apply(p *prompts) error {
 			data = []byte(projectTemplate)
 		}
 		opts := s.opts
-		if opts.Enabled != nil || opts.OnMissing != "" || opts.Structure != nil || opts.Files != nil {
+		addVerify := s.before != nil && s.config.Verify == nil && len(s.docPreview) > 0
+		if opts.Changes() {
 			var err error
 			data, err = config.Configure(data, opts)
 			if err != nil {
@@ -323,6 +340,16 @@ func (s *projectSetup) apply(p *prompts) error {
 				preview = append(preview, "Create argos.toml (staged secret detection)")
 			} else {
 				preview = append(preview, "Update argos.toml")
+			}
+			if addVerify {
+				preview = append(preview, "  Add [verify] (staged secret detection)")
+			}
+			preview = append(preview, s.docPreview...)
+			if opts.Documentation {
+				preview = append(preview, "  skill/documentation: require argos and argos-reconcile before writes to *.md and *.mdx")
+			}
+			if opts.CheckContext != nil {
+				preview = append(preview, fmt.Sprintf("  guard.skills.check_context = %t (Argos skill requirements)", *opts.CheckContext))
 			}
 			if opts.Structure != nil {
 				preview = append(preview, fmt.Sprintf("  verify.structure = %t", *opts.Structure))
@@ -344,8 +371,12 @@ func (s *projectSetup) apply(p *prompts) error {
 				preview = append(preview, "  skill/argos: check the Argos guide before writes to "+check.Clean(strings.Join(opts.Files, ", ")))
 			}
 		}
-		if s.guide {
-			doc, err := skills.Generate(s.config)
+		if s.scan {
+			preview = append(preview, contextPreview(s.enrich))
+			warnRoot(s.root, s.config, skills.GeneratedPath)
+			warnRoot(s.root, s.config, skills.ReconcilePath)
+		} else if s.guide {
+			doc, err := skills.Generate(s.plan, s.config)
 			if err != nil {
 				return err
 			}
@@ -423,21 +454,17 @@ func (s *projectSetup) apply(p *prompts) error {
 		fmt.Println("No changes needed.")
 		return nil
 	}
-	if p != nil {
-		fmt.Println("\nProposed changes:")
-		for _, change := range preview {
-			fmt.Println("  " + change)
-		}
-		if !p.yes("Apply these changes?", false) {
-			if p.err != nil {
-				return endPrompt(p.err)
-			}
-			return endPrompt(errCancel)
-		}
+	if p != nil && !p.confirm(preview, "Apply these changes?") {
+		return endPrompt(p.err)
 	}
 	for _, agent := range s.remove {
 		if !userHook(agent) {
 			return fmt.Errorf("%s global hook no longer detected; no changes made", agent)
+		}
+	}
+	if s.scan {
+		if err := planScan(s.plan, s.root, s.config, s.enrich); err != nil {
+			return err
 		}
 	}
 	if err := s.plan.Apply(); err != nil {
@@ -454,7 +481,7 @@ func (s *projectSetup) apply(p *prompts) error {
 	} else {
 		fmt.Println("Saved project setup.")
 	}
-	if s.opts.Files != nil || s.opts.Enabled != nil && *s.opts.Enabled {
+	if s.opts.Files != nil || s.opts.Documentation || s.opts.Enabled != nil && *s.opts.Enabled {
 		fmt.Println("Skill checks need a connected agent at the Git root. See: argos setup agents")
 	}
 	if len(s.agents)+len(s.remove) != 0 {

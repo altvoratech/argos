@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/altvoratech/argos/internal/config"
+	"github.com/altvoratech/argos/internal/setup"
 )
 
 func TestGenerateOnlyIncludesRuleData(t *testing.T) {
@@ -29,7 +30,7 @@ func TestGenerateOnlyIncludesRuleData(t *testing.T) {
 			}}},
 		},
 	}
-	doc, err := Generate(c)
+	doc, err := Generate(setup.New(t.TempDir()), c)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,11 +49,11 @@ func TestGenerateOnlyIncludesRuleData(t *testing.T) {
 
 func TestInstallPreservesLocalEdits(t *testing.T) {
 	root := t.TempDir()
-	doc, err := Generate(&config.Config{Verify: &config.Verify{}})
+	doc, err := Generate(setup.New(root), &config.Config{Verify: &config.Verify{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Install(root, doc, false); err != nil {
+	if _, err := Install(setup.New(root), doc, false); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(root, GeneratedPath)
@@ -61,7 +62,7 @@ func TestInstallPreservesLocalEdits(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, update := range []bool{false, true} {
-		if changed, err := Install(root, doc, update); err != nil || changed {
+		if changed, err := Install(setup.New(root), doc, update); err != nil || changed {
 			t.Fatalf("reinstalled current skill: %v, %v", changed, err)
 		}
 	}
@@ -75,7 +76,7 @@ func TestInstallPreservesLocalEdits(t *testing.T) {
 	if err := Check(root, doc); err == nil {
 		t.Fatal("accepted a local edit with original ownership marker")
 	}
-	if _, err := Install(root, doc, true); err == nil {
+	if _, err := Install(setup.New(root), doc, true); err == nil {
 		t.Fatal("updated an edited skill")
 	}
 	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, local) {
@@ -106,7 +107,7 @@ func TestInstallRefusesLinkedDestinations(t *testing.T) {
 			if err := os.Symlink(relative, path); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := Install(root, []byte("generated"), false); err == nil {
+			if _, err := Install(setup.New(root), []byte("generated"), false); err == nil {
 				t.Fatal("created a skill through a link")
 			}
 			if _, err := os.Lstat(filepath.Join(target, strings.TrimPrefix(GeneratedPath, link))); !os.IsNotExist(err) {

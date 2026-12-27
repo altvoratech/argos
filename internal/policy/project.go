@@ -96,8 +96,8 @@ func inside(path, root string) bool {
 	return err == nil && filepath.IsLocal(rel)
 }
 
-// Walk markers first: ordinary writes and reads need no Git subprocess.
-func gitRoot(path string) (string, error) {
+// GitRoot finds the nearest repository without starting a Git subprocess.
+func GitRoot(path string) (string, error) {
 	info, err := os.Stat(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", err
@@ -149,7 +149,7 @@ func (i *inspection) hooksDir(root string) (string, error) {
 // hooks: the configured directory or Husky's. Git resolves a relative value
 // from the top of the working tree. Any other value can turn the hooks off.
 func (i *inspection) projectHooks(cwd, value string) (bool, error) {
-	root, err := gitRoot(cwd)
+	root, err := GitRoot(cwd)
 	if err != nil || root == "" || value == "" {
 		return false, err
 	}
@@ -173,7 +173,7 @@ func (i *inspection) projectHooks(cwd, value string) (bool, error) {
 }
 
 func (i *inspection) gates(cwd string) (bool, error) {
-	root, err := gitRoot(cwd)
+	root, err := GitRoot(cwd)
 	if err != nil || root == "" {
 		return false, err
 	}
@@ -203,7 +203,7 @@ func (i *inspection) target(path string, deleting bool) (root string, outside bo
 		if err != nil {
 			return "", false, err
 		}
-		if i.project, err = gitRoot(cwd); err != nil {
+		if i.project, err = GitRoot(cwd); err != nil {
 			return "", false, err
 		}
 		if i.project == "" {
@@ -213,7 +213,7 @@ func (i *inspection) target(path string, deleting bool) (root string, outside bo
 	if i.own(path, deleting) {
 		return "", false, nil
 	}
-	root, err = gitRoot(path)
+	root, err = GitRoot(path)
 	outside = !inside(path, i.project) && !scratch(path, root)
 	if outside {
 		i.add(Ask, "outside", "This is outside of the project.", path, path)

@@ -60,6 +60,14 @@ func (want table) verify(t *testing.T, c Call, rules Rules) {
 	}
 }
 
+func TestProjectDocumentationCommands(t *testing.T) {
+	table{
+		"allow":             {"argos docs summary", "argos docs decide --help", "argos docs check", "argos skill check"},
+		"deny self-defense": {"argos docs decide", "npx argos docs -- decide", "argos setup docs"},
+		"ask guard-config":  {"argos skill update --scan", "argos skill --scan update", "argos skill --scan -- update"},
+	}.verify(t, checkout(t), Rules{})
+}
+
 func TestCommands(t *testing.T) {
 	c := checkout(t)
 	other := checkout(t).Cwd

@@ -47,6 +47,7 @@ Usage: argos <command> [options]
   init              Creates the configuration.
   setup [section]   Guides you through skills, Souei, agents, Git hooks and CI.
   skill             Generates the Argos skill or lists project skills.
+  docs              Inspects documentation, project changes and stale context.
   update [--user]   Previews updates to existing project or user integrations.
   help [command]    Explains a command or skill action without running it.
   validate          Checks the configuration and the variables it uses.
@@ -101,6 +102,8 @@ Examples:
 Without --user, refreshes existing project agent hooks and the generated
 .agents/skills/argos/SKILL.md, if present. Use argos skill update for just
 the guide. With --user, checks only this account's agent integrations.
+For an existing scanned project, skip the documentation refresh (default),
+choose a local scan, or run the installed Souei after confirmation.
 
   --backup    Save one private copy of replaced files for this scope.
               May include personal Claude settings. Not a binary backup.
@@ -119,7 +122,7 @@ Use --backup to save the previous files, or --rollback to restore them.
 Backups may include Claude settings. They do not include the CLI binary.
 Use argos doctor --user to inspect, or argos setup --user to add an agent.`,
 
-	"setup": `Usage: argos setup [skills|souei|agents|hooks|ci]
+	"setup": `Usage: argos setup [skills|docs|souei|agents|hooks|ci]
        argos setup --user
 
 Shows the project and suggested source patterns. Press Enter to keep defaults
@@ -127,7 +130,8 @@ or type q to cancel. Nothing is written until you approve the proposed changes.
 With no section, visits available project sections. Only --user opens the
 separate all-projects agent setup. Installing the CLI never connects agents.
 
-  skills   Generate or refresh the guide and choose skill read requirements.
+  skills   Choose basic checks or context for both skills and freshness.
+  docs     Suggest Git rules and optionally configure documentation checks.
   souei    Enable or disable structure checks without installing packages.
   agents   Add project hooks for Claude Code, Oh My Pi or Pi.
   hooks    Install Git commit-msg and pre-push checks.
@@ -165,11 +169,61 @@ Requires @altvoratech/argos in devDependencies and an npm lockfile (v2/v3).
 Lock @altvoratech/souei too if your checks use it. Does not install packages
 or replace customized workflows. For existing CI: argos verify --range A..B.`,
 
+	"setup docs": `Usage: argos setup docs
+
+Suggest root, required and together rules from the project. Skip untracked
+files in Git. Enter declines each rule. Review and confirm before writing
+argos.toml. Optionally generate both skills, require them for Markdown writes,
+check freshness and enrich this scan with Souei. Never connects agents.`,
+
+	"docs": `Usage: argos docs scan|status|check|report|summary [--since REV] [--souei]
+       argos docs decide
+
+  scan     List documents by kind, short content hash and project path.
+  status   Count findings and show the state of scanned skill context.
+  check    Exit 1 on missing active references, missing required files or
+           stale context. Operational failures exit 3.
+  report   Show missing references and documents to review with reasons.
+  summary  Show recent Git changes and documentation impact.
+  decide   Record a decision after personal confirmation in your terminal.
+
+Inspection uses the working tree, not just the index. Report and summary
+compare from the last skill scan if available; otherwise the last commit.
+--since REV overrides the base. --souei runs the installed analyzer and reads
+existing history without recording a scan. No document is edited by inspection.
+See also: argos setup docs, argos skill update --scan`,
+
+	"docs scan": `Usage: argos docs scan [--since REV] [--souei]
+List local Markdown and HTML documents by kind and digest. Writes nothing.`,
+
+	"docs status": `Usage: argos docs status [--since REV] [--souei]
+Show inventory counts and explain stale context: added or removed paths,
+changed documents, settings and missing or edited generated files.
+Older scans need one refresh for detailed path comparisons.`,
+
+	"docs check": `Usage: argos docs check [--since REV] [--souei]
+Check active references, required files and scanned context. Exits 0 for no
+findings, 1 for findings or 3 on failure. See argos docs report for details.`,
+
+	"docs report": `Usage: argos docs report [--since REV] [--souei]
+Locate missing references and review candidates, including companion rules.`,
+
+	"docs summary": `Usage: argos docs summary [--since REV] [--souei]
+Compare from the last skill scan or the latest commit. Include working changes
+and affected documentation. Does not infer user decisions or test results.`,
+
+	"docs decide": `Usage: argos docs decide
+After argos skill update --scan, enter a short project decision without
+secrets and type record to confirm in your own terminal. Does not grant access.`,
+
 	"setup skills": `Usage: argos setup skills
 
 Choose whether to check skill reads, ask or deny when a read is missing,
 and which writes need the Argos guide: source, all files or custom patterns.
 Example: src/**, tests/*.go. Other rules retain their own file patterns.
+Choose 3 (context) to generate argos and argos-reconcile with project
+references, optionally require both for Markdown and check freshness.
+Souei is optional per scan, separate from Git structure checks.
 Skill checks need a connected agent. See: argos setup agents`,
 
 	"setup souei": `Usage: argos setup souei
@@ -216,6 +270,7 @@ agent connection or network access is needed.
   init      Creates .agents/skills/argos/SKILL.md without replacing a skill.
   preview   Prints the generated Markdown without writing it.
   update    Refreshes a generated skill. Refuses manual or edited files.
+            Add --scan to generate project references and argos-reconcile.
   check     Exits with 0 if current, 1 if missing, outdated or edited, 3 on error.
   list      Lists skills in .agents/skills and .claude/skills by name and path.
             Works without argos.toml. Use --json for an array of entries.
@@ -234,10 +289,15 @@ For a new project without argos.toml: argos init --skill`,
 Prints the Markdown Argos would generate for this project. Writes nothing.
 Compare it with your own guide before deciding whether to update.`,
 
-	"skill update": `Usage: argos skill update
+	"skill update": `Usage: argos skill update [--scan [--souei] [--since REV]]
 
 Without prompting, refreshes only an existing, unedited Argos-generated
-.agents/skills/argos/SKILL.md. Preview first with argos skill preview.`,
+.agents/skills/argos/SKILL.md. Preview first with argos skill preview.
+
+--scan explicitly creates or refreshes the guide, its four references and
+argos-reconcile from the project. Use --since REV for a Git comparison base.
+--souei opts into a temporary analysis and existing scan history. No new
+snapshots, rule changes or agent connections. See argos help docs.`,
 
 	"skill check": `Usage: argos skill check
 
@@ -255,6 +315,7 @@ Project copies in .agents take precedence. No argos.toml is needed.
 	"validate": `Usage: argos validate [--config FILE]
 
 Reports unknown keys, invalid limits and variables that are not set.
+Lists enabled checks, including guard.skills.check_context when active.
 It does not connect to anything.`,
 
 	"doctor": `Usage: argos doctor [--config FILE] [--state DIR]
@@ -264,6 +325,8 @@ Use --user to check installed user integrations for available updates
 without requiring argos.toml. Project hooks are shown for comparison.
 
 Checks Argos, the configuration, state directory, tools and agent integrations.
+Reports stale project context. Use argos docs status for causes. Required
+context must be current; optional context is informational.
 It does not run sensors, contact services or change files. Missing requirements
 exit with 3. Optional tools are reported separately.`,
 

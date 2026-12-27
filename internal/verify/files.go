@@ -1,18 +1,16 @@
 package verify
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"path"
-	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/altvoratech/argos/internal/config"
+	"github.com/altvoratech/argos/internal/doclinks"
 	"github.com/altvoratech/argos/internal/glob"
 	"github.com/altvoratech/argos/internal/repo"
 )
@@ -81,60 +79,19 @@ func (t tree) read(ctx context.Context, git repo.Git, want func(string) bool) (m
 	return git.Read(ctx, t.rev, slices.DeleteFunc(slices.Clone(t.paths), func(p string) bool { return !want(p) }))
 }
 
-var (
-	fence  = regexp.MustCompile("(?ms)^[ \t]*(```+|~~~+).*?(?:^[ \t]*(?:```+|~~~+)[ \t]*$|\\z)")
-	inline = regexp.MustCompile("`[^`\n]*`")
-	hidden = regexp.MustCompile(`(?s)<!--.*?-->`)
-	link   = regexp.MustCompile(`(?m)\]\(\s*(?:<([^>\n]+)>|([^)\s]+))(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)|^[ \t]*\[[^\]\n]+\]:[ \t]*(\S+)|\b(?:href|src)="([^"\n]+)"`)
-	scheme = regexp.MustCompile(`^(?:[A-Za-z][A-Za-z0-9+.-]*:|//|#|/)`)
-)
-
-// links has the local links without a target, as "file\x00target", and the line of each one. A
-// link from the root, such as /docs, is a route of a site and is not checked.
+// links keeps the first line of each missing target, including its original fragment.
 func links(files map[string][]byte, paths []string) map[string]int {
-	exists := map[string]bool{".": true}
-	for _, p := range paths {
-		for ; !exists[p]; p = path.Dir(p) {
-			exists[p] = true
-		}
-	}
-	blank := func(b []byte) []byte {
-		return bytes.Map(func(r rune) rune {
-			if r == '\n' {
-				return r
-			}
-			return ' '
-		}, b)
-	}
+	index := doclinks.New(paths)
 	broken := map[string]int{}
 	for file, text := range files {
-		for _, re := range []*regexp.Regexp{fence, inline, hidden} {
-			text = re.ReplaceAllFunc(text, blank)
-		}
-		for _, m := range link.FindAllSubmatchIndex(text, -1) {
-			target := ""
-			for g := 2; g < len(m); g += 2 {
-				if m[g] >= 0 {
-					target = string(text[m[g]:m[g+1]])
+		index.Links(file, text, false, func(target, _ string, line int, missing bool) {
+			if missing {
+				key := file + "\x00" + target
+				if _, ok := broken[key]; !ok {
+					broken[key] = line
 				}
 			}
-			name, _, _ := strings.Cut(target, "#")
-			name, _, _ = strings.Cut(name, "?")
-			if name == "" || scheme.MatchString(target) || strings.ContainsAny(name, "{}$") {
-				continue
-			}
-			if decoded, err := url.PathUnescape(name); err == nil {
-				name = decoded
-			}
-			name = path.Join(path.Dir(file), name)
-			if strings.HasPrefix(name, "../") || name == ".." || exists[name] || exists[name+".md"] || exists[name+".mdx"] {
-				continue
-			}
-			key := file + "\x00" + target
-			if _, ok := broken[key]; !ok {
-				broken[key] = bytes.Count(text[:m[0]], []byte("\n")) + 1
-			}
-		}
+		})
 	}
 	return broken
 }

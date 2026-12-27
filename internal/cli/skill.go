@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -9,11 +10,15 @@ import (
 
 	"github.com/altvoratech/argos/internal/check"
 	"github.com/altvoratech/argos/internal/config"
+	"github.com/altvoratech/argos/internal/setup"
 	"github.com/altvoratech/argos/internal/skills"
 )
 
 func runSkill(flags *flag.FlagSet, args []string) error {
 	json := flags.Bool("json", false, "")
+	scan := flags.Bool("scan", false, "")
+	enrich := flags.Bool("souei", false, "")
+	since := flags.String("since", "", "")
 	names, err := mixed(flags, args)
 	if err != nil {
 		return err
@@ -22,6 +27,9 @@ func runSkill(flags *flag.FlagSet, args []string) error {
 		return errors.New("use: argos skill init|preview|update|check|list")
 	}
 	action := names[0]
+	if *scan && action != "update" || !*scan && (*enrich || *since != "") {
+		return errors.New("use: argos skill update --scan [--souei] [--since REV]")
+	}
 	switch action {
 	case "init", "preview", "update", "check":
 		if *json {
@@ -37,6 +45,9 @@ func runSkill(flags *flag.FlagSet, args []string) error {
 	}
 	if action == "list" {
 		return listSkills(root, *json)
+	}
+	if *scan {
+		return scanSkill(root, *since, *enrich, "")
 	}
 	return projectSkill(root, action)
 }
@@ -104,7 +115,8 @@ func projectSkill(root, action string) error {
 	if err != nil {
 		return err
 	}
-	text, err := skills.Generate(c)
+	plan := setup.New(root)
+	text, err := skills.Generate(plan, c)
 	if err != nil {
 		return err
 	}
@@ -123,13 +135,23 @@ func projectSkill(root, action string) error {
 			return err
 		}
 	default:
-		changed, err := skills.Install(root, text, action == "update")
+		changed, err := skills.Install(plan, text, action == "update")
 		if err != nil {
 			return err
 		}
 		if changed {
 			fmt.Printf("Wrote %s.\n", skills.GeneratedPath)
 			return nil
+		}
+	}
+	if action == "check" {
+		state, err := skills.ContextState(context.Background(), root, nil)
+		if err != nil {
+			return err
+		}
+		if state == skills.StaleContext || state == skills.NoContext && needsContext(c) {
+			fmt.Println("Project context:", state)
+			return Status(check.Warning)
 		}
 	}
 	fmt.Printf("%s is up to date.\n", skills.GeneratedPath)

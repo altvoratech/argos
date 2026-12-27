@@ -122,7 +122,7 @@ func (i *inspection) code(name, text, cwd string) error {
 			if i.own(real, false) {
 				return nil
 			}
-			root, err := gitRoot(real)
+			root, err := GitRoot(real)
 			if err != nil {
 				return err
 			}
@@ -153,7 +153,7 @@ func (i *inspection) code(name, text, cwd string) error {
 // indirect asks about effects that cannot be seen, unless the project turned that off.
 func (i *inspection) indirect(reason, detail string, key ...string) {
 	i.maybeReadOnly(reason, detail)
-	if root, err := gitRoot(i.Cwd); err == nil {
+	if root, err := GitRoot(i.Cwd); err == nil {
 		if p := i.settings(root); p != nil && p.AllowScripts {
 			return
 		}

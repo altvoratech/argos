@@ -105,7 +105,7 @@ func Handle(ctx context.Context, store Store, event Event) (Answer, error) {
 	if len(required) > 0 && (len(found) == 0 || found[0].Outcome != policy.Deny) {
 		// An action may touch projects with different policies. A strict
 		// requirement still wins; a prompt must not hide other concerns.
-		for _, issue := range store.checkSkills(event, required) {
+		for _, issue := range store.checkSkills(ctx, event, required) {
 			if issue.Outcome == policy.Deny {
 				found = []policy.Finding{issue}
 				break

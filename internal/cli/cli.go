@@ -48,9 +48,9 @@ func Run(args []string) error {
 		fmt.Println("argos", Version)
 		return nil
 	}
-	if args[0] == "skill" || args[0] == "setup" {
+	if args[0] == "skill" || args[0] == "setup" || args[0] == "docs" {
 		switch {
-		case len(args) == 1 && args[0] == "skill":
+		case len(args) == 1 && args[0] != "setup":
 			return showHelp(args)
 		case len(args) > 1 && helpWord(args[1]):
 			return showHelp(append([]string{args[0]}, args[2:]...))
@@ -64,7 +64,7 @@ func Run(args []string) error {
 	command, ok := map[string]func(*flag.FlagSet, []string) error{
 		"init": runInit, "validate": runValidate, "doctor": runDoctor, "check": runCheck, "watch": runWatch, "episodes": runEpisodes,
 		"verify": runVerify, "impact": runImpact, "context": runContext, "requests": runRequests,
-		"skill": runSkill, "update": runUpdate, "setup": runSetup, "uninstall": runUninstall,
+		"skill": runSkill, "docs": runDocs, "update": runUpdate, "setup": runSetup, "uninstall": runUninstall,
 		"guard": runGuard, "allow": runAllow, "readonly": runReadOnly, "connect": runConnect, "judge": runJudge,
 	}[args[0]]
 	if !ok {
@@ -248,6 +248,9 @@ func runValidate(flags *flag.FlagSet, args []string) error {
 			names = append(names, "guard.create/"+r.Name)
 		}
 		if s := c.Guard.Skills; s != nil && s.Enabled {
+			if s.CheckContext {
+				names = append(names, "guard.skills.check_context")
+			}
 			for _, r := range s.Require {
 				names = append(names, "guard.skills/"+r.Name)
 			}

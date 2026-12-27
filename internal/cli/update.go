@@ -81,12 +81,31 @@ func runUpdate(flags *flag.FlagSet, args []string) error {
 	if count > 0 {
 		success = "Updated agent settings. Restart the affected agents to apply the changes."
 	}
+	var scan, enrich bool
 	if !*user {
 		changed, err := updateGuide(plan, root)
 		if err != nil {
 			return err
 		}
-		if changed {
+		installed, err := skills.InstalledContext(plan)
+		if err != nil {
+			return err
+		}
+		if installed {
+			choice := p.choose("Refresh existing documentation context? 1 skip / 2 local / 3 souei (runs the installed analyzer after confirmation)", "skip", "skip", "local", "souei")
+			if p.err != nil {
+				return endPrompt(p.err)
+			}
+			scan, enrich = choice != "skip", choice == "souei"
+		}
+		if scan {
+			changes.Preview = append(changes.Preview, contextPreview(enrich))
+			count++
+			success = "Refreshed project documentation context."
+			if count > 1 {
+				success += " Restart the affected agents to apply hook updates."
+			}
+		} else if changed {
 			changes.Preview = append(changes.Preview, "Update "+skills.GeneratedPath)
 			count++
 		}
@@ -99,19 +118,46 @@ func runUpdate(flags *flag.FlagSet, args []string) error {
 	if count > 1 {
 		question = fmt.Sprintf("Update %d existing components?", count)
 	}
-	if !*backup {
-		return confirmAgents(p, changes.Preview, question, success, plan)
+	var store *setup.Plan
+	var file string
+	if *backup {
+		store, file, _, err = updateStorage(root, *user)
+		if err != nil {
+			return err
+		}
+		changes.Preview = append(changes.Preview, "Save previous version (replaces this scope's last backup): ~/"+file,
+			"The private backup may include personal Claude settings. It is not encrypted.")
 	}
-	store, file, _, err := updateStorage(root, *user)
-	if err != nil {
-		return err
+	if !p.confirm(changes.Preview, question) {
+		return endPrompt(p.err)
 	}
-	if err := plan.PlanBackup(store, file); err != nil {
-		return err
+	if scan {
+		c, err := docsConfig(plan, root, true)
+		if err != nil {
+			return err
+		}
+		if err := planScan(plan, root, c, enrich); err != nil {
+			return err
+		}
+		if !hasWrites(plan) {
+			fmt.Println("No changes needed.")
+			return nil
+		}
 	}
-	changes.Preview = append(changes.Preview, "Save previous version (replaces this scope's last backup): ~/"+file,
-		"The private backup may include personal Claude settings. It is not encrypted.")
-	return confirmAgents(p, changes.Preview, question, success, store, plan)
+	if store != nil {
+		if err := plan.PlanBackup(store, file); err != nil {
+			return err
+		}
+		return applyPlans(success, store, plan)
+	}
+	return applyPlans(success, plan)
+}
+
+func hasWrites(plan *setup.Plan) bool {
+	for range plan.Pending() {
+		return true
+	}
+	return false
 }
 
 func updateStorage(root string, user bool) (store *setup.Plan, file, record string, err error) {
@@ -143,6 +189,8 @@ func restoreUpdate(p *prompts, plan *setup.Plan, root string, user bool) error {
 	allowed := []string{skills.GeneratedPath}
 	if user {
 		allowed[0] = record
+	} else {
+		allowed = append(allowed, skills.ContextPaths()...)
 	}
 	for _, a := range agentChoices {
 		allowed = append(allowed, guard.ConnectionFile(a.id, user))
@@ -175,7 +223,7 @@ func updateGuide(plan *setup.Plan, root string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	doc, err := skills.Generate(c)
+	doc, err := skills.Generate(plan, c)
 	if err != nil {
 		return false, err
 	}

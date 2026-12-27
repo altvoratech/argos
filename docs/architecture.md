@@ -11,6 +11,8 @@ Argos checks two things independently: changes read from Git and actions propose
 | `internal/config` | `argos.toml`: strict reading, defaults and limits |
 | `internal/setup` | Plans changes within one project or user home and checks that the preview is still current before writing |
 | `internal/skills` | Discovers project skills and generates the optional Argos guide |
+| `internal/docscan` | Working-tree inventory, Git comparisons and documentation impact |
+| `internal/doclinks` | Local reference resolution against a supplied tree, without reading the disk |
 | `internal/check` | What a sensor returns: level, message, metrics |
 | `internal/probe` | The sensors: disk, HTTP, Postgres and jobs |
 | `internal/writers` | Who is writing to a disk, on Linux |
@@ -25,6 +27,10 @@ Argos checks two things independently: changes read from Git and actions propose
 | `internal/judge` | Asks another model about a session and checks its quotes |
 | `internal/glob` | File patterns |
 | `npm` | npm packages |
+
+Document inspection is independent of `verify`: the inventory sees current working files; staged link checking still resolves against Git only. An explicit skill scan binds the guide to a digest of project paths, document contents, settings and generated references. A read proof for the guide therefore changes with its context. Optional freshness checks skip Git diffs, link parsing and Souei. They do not hash ordinary source contents or prove an agent read every linked file.
+
+Souei owns its map history. When requested, Argos asks for a temporary map without history, traverses reverse dependencies, and reads saved scan numbers and comparison counts through the Souei CLI. The working-tree result and the saved comparison may describe different moments. Argos does not import the database or keep a separate snapshot journal.
 
 The optional monitoring commands use a separate path:
 

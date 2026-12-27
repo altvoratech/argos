@@ -3,9 +3,15 @@ package guard
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/altvoratech/argos/internal/config"
+	"github.com/altvoratech/argos/internal/docscan"
+	"github.com/altvoratech/argos/internal/setup"
+	"github.com/altvoratech/argos/internal/skills"
 )
 
 const skillRules = `version = 1
@@ -66,6 +72,66 @@ func expectGuard(t *testing.T, store Store, event Event, want string) {
 	if want == "" || answer.Specific == nil || answer.Specific.Decision != "deny" || !strings.Contains(answer.Specific.Reason, want) {
 		t.Fatalf("%s %s: wanted %q, got %+v", event.Tool, event.Input, want, answer.Specific)
 	}
+}
+
+func TestScannedContextBeforeMatchingAction(t *testing.T) {
+	root := t.TempDir()
+	cmd := exec.Command("git", "init", "-q", root)
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	rules := strings.Replace(skillRules, `["db"]`, `["argos"]`, 1)
+	rules = strings.Replace(rules, "enabled = true", "enabled = true\ncheck_context = true", 1)
+	skillFile(t, root, "argos.toml", rules)
+	skillFile(t, root, "src/schema.ts", "first")
+	skillFile(t, root, "docs/schema.md", "current")
+	store := Store{Dir: t.TempDir()}
+	edit := changeSchema(root)
+	expectGuard(t, store, edit, "argos docs status")
+	c, err := config.Load(filepath.Join(root, "argos.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	install := func() Event {
+		t.Helper()
+		report, err := docscan.Analyze(t.Context(), root, "", c.Verify, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan := setup.New(root)
+		if err := skills.PlanContext(plan, c, report, ""); err != nil {
+			t.Fatal(err)
+		}
+		if err := plan.Apply(); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(root, skills.GeneratedPath))
+		if err != nil {
+			t.Fatal(err)
+		}
+		post := readSkill(root)
+		post.Input, _ = json.Marshal(map[string]string{"path": skills.GeneratedPath})
+		post.Result, _ = json.Marshal(map[string]string{"content": string(data)})
+		return post
+	}
+	read := install()
+	expectGuard(t, store, edit, "Read the entire "+skills.GeneratedPath)
+	expectGuard(t, store, read, "")
+	expectGuard(t, store, edit, "")
+	skillFile(t, root, "src/schema.ts", "second")
+	expectGuard(t, store, edit, "")
+	skillFile(t, root, "docs/schema.md", "changed")
+	other := edit
+	other.Input = json.RawMessage(`{"file_path":"docs/schema.md"}`)
+	expectGuard(t, store, other, "")
+	expectGuard(t, store, edit, "--scan")
+	updated := install()
+	expectGuard(t, store, read, "")
+	expectGuard(t, store, edit, skills.GeneratedPath)
+	expectGuard(t, store, updated, "")
+	expectGuard(t, store, edit, "")
+	skillFile(t, root, "src/new.ts", "new")
+	expectGuard(t, store, edit, "--scan")
 }
 
 func TestSkillAsksUserWithoutGrantingAccess(t *testing.T) {

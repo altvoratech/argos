@@ -14,7 +14,7 @@ func (i *inspection) reviewGit(cwd, sub, reason string, rest, action []string) e
 	// Preserve the original refusal key for force pushes, even after an upgrade.
 	original := action
 	i.readOnly("This records or publishes changes.", "git "+sub)
-	root, err := gitRoot(cwd)
+	root, err := GitRoot(cwd)
 	if err != nil {
 		return err
 	}

@@ -576,7 +576,7 @@ func (i *inspection) gitFiles(cwd, sub string, args []string) {
 		if _, file, ok := strings.Cut(path, ":"); ok {
 			path = file
 			if !strings.HasPrefix(file, "./") && !strings.HasPrefix(file, "../") {
-				dir, _ = gitRoot(cwd)
+				dir, _ = GitRoot(cwd)
 			}
 		}
 		i.shellRead(dir, path)
@@ -993,7 +993,7 @@ func (i *inspection) program(c command) error {
 		return err
 	}
 	// Programs that are in Git were already accepted by somebody.
-	if root, err := gitRoot(path); err == nil && root != "" {
+	if root, err := GitRoot(path); err == nil && root != "" {
 		if rel, err := filepath.Rel(root, path); err == nil {
 			if out, err := i.git(root, "ls-files", "--", rel); err == nil && len(out) > 0 {
 				if out, err := i.git(root, "diff", "--name-only", "HEAD", "--", rel); err == nil && len(out) == 0 {
@@ -1015,7 +1015,7 @@ func (i *inspection) argos(c command) {
 	for word, args := c.binary, c.args; ; {
 		match := isArgos(word)
 		if !match && strings.ContainsRune(word, '/') && len(args) > 0 &&
-			(slices.Contains([]string{"guard", "allow", "readonly", "skill", "init", "update", "setup", "uninstall", "connect", "--"}, args[0]) ||
+			(slices.Contains([]string{"guard", "allow", "readonly", "skill", "docs", "init", "update", "setup", "uninstall", "connect", "--"}, args[0]) ||
 				scopeFlag(args[0]) != "") {
 			path, err := canonical(c.cwd, word)
 			match = err == nil && isArgos(path)
@@ -1089,11 +1089,18 @@ func (i *inspection) argosAction(c command, args []string) {
 		}
 		i.add(Deny, "self-defense", "Only the user runs setup or manages agent integrations in a separate terminal.", c.head)
 		return
-	case "skill":
-		if len(args) == 3 && slices.Contains([]string{"help", "--help", "-h"}, args[2]) {
+	case "skill", "docs":
+		if len(args) > 1 && slices.Contains([]string{"help", "--help", "-h"}, args[1]) ||
+			len(args) == 3 && slices.Contains([]string{"help", "--help", "-h"}, args[2]) {
 			return
 		}
-		if len(args) < 2 || !slices.Contains([]string{"init", "update", ""}, args[1]) {
+		if args[0] == "docs" {
+			if c.stdinArgs || slices.Contains(args, "decide") || slices.Contains(args, "") {
+				i.add(Deny, "self-defense", "Only the user records project decisions in a separate terminal.", c.head)
+			}
+			return
+		}
+		if !c.stdinArgs && !slices.ContainsFunc(args[1:], func(a string) bool { return a == "init" || a == "update" || a == "" }) {
 			return
 		}
 	case "init":
@@ -1202,7 +1209,7 @@ func optionValue(args []string, option, missing string) string {
 // unpacks asks about files that only the archive knows.
 func (i *inspection) unpacks(c command, dir string) {
 	if path, err := canonical(c.cwd, dir); err == nil {
-		if root, err := gitRoot(path); err == nil && !scratch(path, root) {
+		if root, err := GitRoot(path); err == nil && !scratch(path, root) {
 			i.indirect("An archive may create or replace any file.", c.head+" → "+dir, c.cwd, i.Command)
 		}
 	}
@@ -1214,7 +1221,7 @@ func (i *inspection) unseen(cwd, dir string) error {
 	if err != nil {
 		return err
 	}
-	root, err := gitRoot(path)
+	root, err := GitRoot(path)
 	if err != nil {
 		return err
 	}
