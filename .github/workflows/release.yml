@@ -35,7 +35,7 @@ jobs:
   publish:
     needs: ci
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45 # npm can take minutes to show each of the three packages.
     # Require owner review here and restrict each npm trusted publisher to this environment.
     environment: npm
     permissions:

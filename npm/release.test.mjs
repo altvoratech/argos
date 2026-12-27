@@ -34,6 +34,25 @@ test("a missing package requires owner registration, not an automatic first publ
   await assert.rejects(publishMissing([main], () => status(404), assert.fail), /owner must register/);
 });
 
+test("a slow binary delays the main package instead of failing the release", async () => {
+  const pending = Array.from({ length: 20 }, () => status(404));
+  const responses = [...absentVersion(binary), ...absentVersion(main), ...pending, published(binary), published(main)];
+  const uploads = [];
+  await publishMissing([binary, main], () => responses.shift(), (pkg) => uploads.push(pkg), async () => {});
+  assert.deepEqual(uploads, [binary, main]);
+  assert.equal(responses.length, 0);
+});
+
+test("a binary that never appears stops the release before the main package", async () => {
+  const responses = [...absentVersion(binary), ...absentVersion(main)];
+  const uploads = [];
+  let waited = 0;
+  await assert.rejects(publishMissing([binary, main], () => responses.shift() ?? status(404),
+    (pkg) => uploads.push(pkg), async (ms) => { waited += ms; }), /not visible yet/);
+  assert.deepEqual(uploads, [binary]);
+  assert.ok(waited >= 600_000 && waited < 630_000);
+});
+
 test("a mismatched binary after upload blocks the main package", async () => {
   const responses = [...absentVersion(binary), ...absentVersion(main), published({ ...binary, integrity: "sha512-other" })];
   const uploads = [];

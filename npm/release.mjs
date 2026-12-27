@@ -61,7 +61,7 @@ function verify(pkg, manifest) {
   }
 }
 
-export async function publishMissing(packages, request, publish) {
+export async function publishMissing(packages, request, publish, sleep = delay) {
   // Check the entire set before writing anything, even if only the last file conflicts.
   const missing = [];
   for (const pkg of packages) {
@@ -83,12 +83,14 @@ export async function publishMissing(packages, request, publish) {
   for (const { pkg, url } of missing) {
     await publish(pkg);
     let manifest = await metadata(url, request);
-    // Only a fresh publish can take time to propagate. Never retry a failed write.
-    for (let wait = 1000; !manifest && wait <= 8000; wait *= 2) {
-      await delay(wait);
+    // npm can process an accepted upload for minutes. Wait up to 10 per package. Never retry a failed write.
+    for (let waited = 0, wait = 1000; !manifest && waited < 600_000; waited += wait, wait = Math.min(wait * 2, 15_000)) {
+      await sleep(wait);
       manifest = await metadata(url, request);
     }
-    if (!manifest) throw new Error(`${pkg.name}@${pkg.version} not visible after publishing`);
+    if (!manifest) {
+      throw new Error(`${pkg.name}@${pkg.version} was accepted but is not visible yet. Once it is, re-run the failed jobs`);
+    }
     verify(pkg, manifest);
   }
 }
