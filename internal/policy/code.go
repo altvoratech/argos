@@ -75,6 +75,15 @@ func groups(m []string) string {
 	return ""
 }
 
+func (i *inspection) programInputs(text, cwd string) {
+	for _, match := range readsFrom.FindAllStringSubmatch(text, -1) {
+		i.named(cwd, groups(match), "read")
+	}
+	for _, match := range changes.FindAllStringSubmatch(text, -1) {
+		i.named(cwd, groups(match), "delete")
+	}
+}
+
 // code looks for what a program names. A program can build a path in ways that no reading
 // finds, so what writes without a visible path asks.
 func (i *inspection) code(name, text, cwd string) error {
@@ -88,12 +97,7 @@ func (i *inspection) code(name, text, cwd string) error {
 		}
 	}
 	if i.rules.Project != nil {
-		for _, m := range readsFrom.FindAllStringSubmatch(text, -1) {
-			i.named(cwd, groups(m), "read")
-		}
-		for _, m := range changes.FindAllStringSubmatch(text, -1) {
-			i.named(cwd, groups(m), "write")
-		}
+		i.programInputs(text, cwd)
 	}
 	writes := saves.MatchString(text)
 	visible := false
@@ -103,7 +107,7 @@ func (i *inspection) code(name, text, cwd string) error {
 			continue
 		}
 		visible = true
-		if err := i.write(cwd, path); err != nil {
+		if err := i.write(cwd, path, nil); err != nil {
 			return err
 		}
 	}
@@ -127,7 +131,7 @@ func (i *inspection) code(name, text, cwd string) error {
 				return err
 			}
 			if !visible {
-				i.skills(cwd, path, real, root, "write")
+				i.access(cwd, path, real, root, "write", nil)
 			}
 			if err := i.create(real, root); err != nil {
 				return err

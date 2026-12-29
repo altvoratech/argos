@@ -53,6 +53,26 @@ func TestAntigravityNativeDecisions(t *testing.T) {
 	}
 }
 
+func TestAntigravityInspectsOnlyProposedText(t *testing.T) {
+	root := skillProject(t, `version = 1
+[[guard.deny]]
+name = "private"
+pattern = "private-value"
+`)
+	store := Store{Dir: t.TempDir()}
+	for _, tc := range []struct{ tool, args, want string }{
+		{"write_file", `{"Path":"notes.txt","Content":"private-value"}`, "deny"},
+		{"write_file", `{"Path":"notes.txt","Content":""}`, "allow"},
+		{"edit_file", `{"Path":"notes.txt","Target":"private-value","Replacement":"safe"}`, "allow"},
+		{"edit_file", `{"Path":"notes.txt","Replacement":"private-value","new_string":"safe"}`, "deny"},
+		{"edit_file", `{"Path":"notes.txt","new_string":"safe"}`, "deny"},
+		{"read_file", `{"Path":"notes.txt","Content":{"text":"private-value"}}`, "allow"},
+	} {
+		fields := fmt.Sprintf(`"toolCall":{"id":"call","name":%q,"args":%s}`, tc.tool, tc.args)
+		agyReply(t, store, agyInput(root, "worker", "PreToolUse", fields), tc.want)
+	}
+}
+
 func TestAntigravityRootPromptAndProjectReadOnly(t *testing.T) {
 	root, store := skillProject(t, skillRules), Store{Dir: t.TempDir()}
 	prompt := func(agent, text string) {

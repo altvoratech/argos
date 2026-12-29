@@ -6,7 +6,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -20,10 +22,14 @@ import (
 type Call struct {
 	Tool string
 	Cwd  string
+	// StartDir is the agent's workspace before any tool-specific cwd override.
+	StartDir string
 	// Command is Bash, and Code is a program for an interpreter.
 	Command, Code string
 	// Explicit file targets, including deletions and move sources in patches.
 	Reads, Writes, Deletes []string
+	// WriteText holds proposed text by explicit target. Missing is not empty.
+	WriteText map[string]string
 	// ReadOnly is set while the user asked for no changes. What changes something is denied, and
 	// what may change something asks.
 	ReadOnly bool
@@ -32,10 +38,19 @@ type Call struct {
 // Project has the rules of one repository.
 type Project struct {
 	Create []Create
+	Deny   []DenyRule
 	// AllowScripts does not ask about code whose effects cannot be seen.
 	AllowScripts bool
 	// SkillCheck checks a slash-separated project path for a read or write.
 	SkillCheck func(rel string, action string) []Finding
+}
+
+// DenyRule is an enabled project prohibition, never a grantable permission.
+type DenyRule struct {
+	Name, Message    string
+	Files, Except    glob.Set
+	On               []string
+	Pattern, Command *regexp.Regexp
 }
 
 // Create protects folders in which new files need the permission of the user.
@@ -89,6 +104,10 @@ type inspection struct {
 	projects   map[string]*Project
 	found      []Finding
 	gitPublish bool
+	// Commands keep the starting project's restrictions across cd and tool cwd.
+	workspace *Project
+	execDir   string
+	execLocal *Project
 	// A script file read for inspection: its name, the depth of its own statements and the line
 	// being inspected, prefixed to each detail.
 	script     string
@@ -142,11 +161,27 @@ func (i *inspection) inspect() error {
 		}
 	}
 	for _, path := range i.Writes {
-		if err := i.write(i.Cwd, path); err != nil {
+		var text *string
+		if proposed, ok := i.WriteText[path]; ok {
+			text = &proposed
+		}
+		if err := i.write(i.Cwd, path, text); err != nil {
 			return err
 		}
 	}
 	if i.Command != "" {
+		if i.rules.Project != nil {
+			start := i.StartDir
+			if start == "" {
+				start = i.Cwd
+			}
+			root, err := GitRoot(start)
+			if err != nil {
+				return err
+			}
+			i.workspace = i.settings(root)
+			i.execDir, i.execLocal = start, i.workspace
+		}
 		if err := i.shell(i.Command, i.Cwd, 0); err != nil {
 			return err
 		}
@@ -218,7 +253,7 @@ func (i *inspection) named(cwd, name, action string) {
 		return
 	}
 	path, err := canonical(cwd, name)
-	if action == "write" && err == nil && i.logPath(path, true) {
+	if (action == "write" || action == "delete") && err == nil && i.logPath(path, true) {
 		return
 	}
 	if action == "read" && err == nil && secretPath(path) {
@@ -229,26 +264,57 @@ func (i *inspection) named(cwd, name, action string) {
 		return
 	}
 	if root, err := GitRoot(path); err == nil {
-		i.skills(cwd, name, path, root, action)
+		i.access(cwd, name, path, root, action, nil)
 	}
 }
 
 // Check both names: a link can hide a protected target, or a tool can replace
 // the link itself. A deletion supplies the directory entry, not its referent.
-func (i *inspection) skills(cwd, name, path, root, action string) {
+func (i *inspection) access(cwd, name, path, root, action string, text *string) {
 	if i.rules.Project == nil {
 		return
 	}
 	check := func(root, path string) {
 		p := i.settings(root)
-		if p == nil || p.SkillCheck == nil {
+		if p == nil || p.SkillCheck == nil && len(p.Deny) == 0 {
 			return
 		}
 		rel, err := filepath.Rel(root, path)
 		if err != nil {
 			return
 		}
-		for _, f := range p.SkillCheck(filepath.ToSlash(rel), action) {
+		rel = filepath.ToSlash(rel)
+		for _, rule := range p.Deny {
+			if rule.Command != nil || !rule.Files.Match(rel) || rule.Except.Match(rel) {
+				continue
+			}
+			if !slices.Contains(rule.On, action) {
+				if action != "write" || !slices.Contains(rule.On, "create") {
+					continue
+				}
+				// Only a known existing target is exempt from create-only rules.
+				if _, err := os.Lstat(path); err == nil {
+					continue
+				}
+			}
+			if rule.Pattern != nil && text != nil && !rule.Pattern.MatchString(*text) {
+				continue
+			}
+			i.refuse(rule, path, rule.Pattern != nil && text == nil)
+		}
+		if action == "delete" && slices.ContainsFunc(p.Deny, func(r DenyRule) bool {
+			return slices.Contains(r.On, "delete")
+		}) {
+			i.deletedTree(root, path, p.Deny)
+		}
+		if p.SkillCheck == nil || action == "execute" {
+			return
+		}
+		skillAction := action
+		if action == "delete" {
+			skillAction = "write"
+		}
+		for _, f := range p.SkillCheck(rel, skillAction) {
 			i.add(f.Outcome, f.Rule, f.Reason, f.Detail, path)
 		}
 	}
@@ -263,6 +329,53 @@ func (i *inspection) skills(cwd, name, path, root, action string) {
 			check(root, name)
 		}
 	}
+}
+
+// Removing or moving a directory also removes its protected entries. Do not
+// follow symlinks: unlinking a link does not delete its target.
+func (i *inspection) deletedTree(root, path string, rules []DenyRule) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) || err == nil && !info.IsDir() {
+		return
+	}
+	err = filepath.WalkDir(path, func(child string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if i.ctx.Err() != nil {
+			return i.ctx.Err()
+		}
+		if child == path {
+			return nil
+		}
+		rel, err := filepath.Rel(root, child)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		for _, rule := range rules {
+			if slices.Contains(rule.On, "delete") && rule.Files.Match(rel) && !rule.Except.Match(rel) {
+				i.refuse(rule, child, false)
+				return fs.SkipAll
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		i.add(Deny, "unverified", "Argos cannot check the directory against project deletion rules.", "", path)
+	}
+}
+
+// Never put the matched text or command in a reason, detail or audit entry.
+func (i *inspection) refuse(rule DenyRule, key string, unknownText bool) {
+	reason := "This action is forbidden by the project."
+	if unknownText {
+		reason = "Argos cannot verify the proposed content against this project rule."
+	}
+	if rule.Message != "" {
+		reason += " " + rule.Message
+	}
+	i.add(Deny, "deny/"+rule.Name, reason, "", key)
 }
 
 func (i *inspection) unknown(rule string) {

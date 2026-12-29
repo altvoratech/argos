@@ -167,12 +167,31 @@ test("canonical shell, patch, Code Mode and opaque inputs cannot set guard contr
 	assert.deepEqual(shell, { scope: "project", hook_event_name: "PreToolUse", argos_adapter: "opencode", argos_log: true,
 		session_id: "ses_one", agent_id: "build", argos_call: "call_one", cwd, tool_name: "bash", tool_input: { command, cwd: join(cwd, "src") } });
 	assert.equal(patch.tool_name, "apply_patch");
-	assert.equal(patch.tool_input.input, `*** Begin Patch\n*** Update File: ${cwd}/a\n*** Move to: ${cwd}/b\n*** Delete File: ${cwd}/c\n*** End Patch`);
+	assert.equal(patch.tool_input.input, `*** Begin Patch\n*** Update File: ${cwd}/a\n*** Move to: ${cwd}/b\n-\n+new\n*** Delete File: ${cwd}/c\n*** End Patch`);
 	assert.equal(code.tool_name, "codemode");
 	assert.deepEqual(code.tool_input, { code: "await foo()" });
 	assert.equal(opaque.tool_name, "unknown");
 	assert.deepEqual(opaque.tool_input, {});
 	assert.equal(opaque.argos_choice, undefined);
+});
+
+test("only proposed text reaches preflight and no write bodies reach result events", async t => {
+	const { cwd, load, calls } = await fixture(t);
+	const { before, after } = await load("project");
+	for (const action of [
+		event("write", { path: "a", content: "private body", cwd: "/wrong" }),
+		event("edit", { path: "b", oldString: "private body", newString: "", new_string: "untrusted" }),
+		event("patch", { patchText: "*** Begin Patch\n*** Update File: a\n@@\n private body\n-private body\n*** Add File: b\n+  private body  \n++line\n*** End Patch" }),
+	]) {
+		await before(action);
+		await after({ ...action, status: "completed" });
+	}
+	const rows = await calls();
+	const [write, edit, patch] = rows.filter(row => row.hook_event_name === "PreToolUse");
+	assert.deepEqual(write.tool_input, { path: join(cwd, "a"), content: "private body" });
+	assert.deepEqual(edit.tool_input, { path: join(cwd, "b"), new_string: "" });
+	assert.equal(patch.tool_input.input, `*** Begin Patch\n*** Update File: ${cwd}/a\n-\n*** Add File: ${cwd}/b\n+  private body  \n++line\n*** End Patch`);
+	assert.doesNotMatch(JSON.stringify(rows.filter(row => row.hook_event_name === "PostToolUse")), /private body/);
 });
 
 test("only a direct, complete successful read can prove a skill for the caller", async t => {

@@ -64,6 +64,24 @@ func generate(c *config.Config, id string) ([]byte, error) {
 		for _, r := range g.Create {
 			fmt.Fprintf(&b, "- %s: new files in %s need the user's permission.\n", values("create/"+r.Name), values(r.Files...))
 		}
+		for _, r := range g.Deny {
+			if !r.Active() {
+				continue
+			}
+			fmt.Fprintf(&b, "- %s: refuse without asking: ", values("deny/"+r.Name))
+			if r.Command != nil {
+				b.WriteString("commands matching the configured expression.\n")
+				continue
+			}
+			fmt.Fprintf(&b, "%s on %s", values(r.On...), values(r.Files...))
+			if len(r.Except) > 0 {
+				fmt.Fprintf(&b, " except %s", values(r.Except...))
+			}
+			if r.Pattern != nil {
+				b.WriteString(" when proposed content matches the configured expression or cannot be checked")
+			}
+			b.WriteString(".\n")
+		}
 		if s := g.Skills; s != nil && s.Enabled && len(s.Require) > 0 {
 			b.WriteString("- `argos skill list` locates project skills. A full read of the matching SKILL.md counts for this agent and session. ")
 			if s.OnMissing == "deny" {

@@ -253,6 +253,11 @@ func runValidate(flags *flag.FlagSet, args []string) error {
 		for _, r := range c.Guard.Create {
 			names = append(names, "guard.create/"+r.Name)
 		}
+		for _, r := range c.Guard.Deny {
+			if r.Active() {
+				names = append(names, "guard.deny/"+r.Name)
+			}
+		}
 		if s := c.Guard.Skills; s != nil && s.Enabled {
 			if s.CheckContext {
 				names = append(names, "guard.skills.check_context")

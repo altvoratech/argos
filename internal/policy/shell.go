@@ -254,6 +254,78 @@ func modeOption(args []string) string {
 	return ""
 }
 
+// Match the command after shell quoting and wrappers have been removed.
+// Both the workspace and a checkout entered by the command can forbid it.
+func (i *inspection) execution(c command) error {
+	if i.rules.Project == nil || c.head == "" {
+		return nil
+	}
+	if c.cwd != "" && c.cwd != i.execDir {
+		root, err := GitRoot(c.cwd)
+		if err != nil {
+			return err
+		}
+		i.execDir, i.execLocal = c.cwd, i.settings(root)
+	}
+	var line string
+	check := func(p *Project) {
+		if p == nil {
+			return
+		}
+		for _, rule := range p.Deny {
+			if rule.Command == nil {
+				continue
+			}
+			if line == "" {
+				line = c.head
+				if len(c.args) != 0 {
+					line += " " + strings.Join(c.args, " ")
+				}
+			}
+			if rule.Command.MatchString(line) {
+				i.refuse(rule, c.cwd, false)
+			}
+		}
+	}
+	check(i.workspace)
+	if i.execLocal != i.workspace {
+		check(i.execLocal)
+	}
+	if strings.ContainsRune(c.binary, '/') {
+		i.named(c.cwd, c.binary, "execute")
+	}
+	return nil
+}
+
+func (i *inspection) hasDenials() bool {
+	return i.workspace != nil && len(i.workspace.Deny) > 0 || i.execLocal != nil && len(i.execLocal.Deny) > 0
+}
+
+// Only treat literal output as known. In particular, a pipe, expansion or
+// a transform cannot prove that a content restriction is satisfied.
+func (c command) outputText() *string {
+	if c.stdin != "" && !strings.Contains(c.stdin, unknownExpansion) &&
+		(c.head == "tee" || c.head == "cat" && len(c.args) == 0) {
+		return &c.stdin
+	}
+	if len(c.args) != 1 || c.args[0] == "" || strings.ContainsAny(c.args[0], "\\*?[") {
+		return nil
+	}
+	arg := c.args[0]
+	switch c.head {
+	case "echo":
+		if !strings.HasPrefix(arg, "-") {
+			text := arg + "\n"
+			return &text
+		}
+	case "printf":
+		if !strings.Contains(arg, "%") {
+			return &arg
+		}
+	}
+	return nil
+}
+
 func (i *inspection) shell(source, cwd string, depth int) error {
 	if depth > 8 {
 		return errTarget
@@ -262,8 +334,11 @@ func (i *inspection) shell(source, cwd string, depth int) error {
 		if i.script != "" && depth == i.scriptBase {
 			i.line = c.line
 		}
+		if err := i.execution(c); err != nil {
+			return err
+		}
 		for _, dest := range c.redirects {
-			if err := i.shellWrite(c.cwd, dest); err != nil {
+			if err := i.shellWrite(c.cwd, dest, c.outputText()); err != nil {
 				return err
 			}
 		}
@@ -312,10 +387,13 @@ func (i *inspection) shell(source, cwd string, depth int) error {
 				return i.scriptFile(c, source, depth)
 			}
 		case "source", ".":
+			indirect()
+			if i.hasDenials() {
+				return i.scriptFile(c, source, depth)
+			}
 			if paths := positional(args); len(paths) != 0 {
 				i.shellRead(c.cwd, paths[0])
 			}
-			indirect()
 		case "npm", "npx":
 			if c.head == "npx" || slices.Contains(args, "exec") || slices.Contains(args, "x") {
 				for n, a := range args {
@@ -340,6 +418,9 @@ func (i *inspection) shell(source, cwd string, depth int) error {
 		case "git":
 			return i.gitCommand(c)
 		default:
+			if i.hasDenials() && strings.ContainsRune(c.binary, '/') && strings.HasSuffix(c.binary, ".sh") {
+				return i.scriptFile(command{cwd: c.cwd, head: c.head, args: []string{c.binary}}, source, depth)
+			}
 			if strings.HasPrefix(c.head, "mcp__") {
 				i.external(c.head)
 				return nil
@@ -383,6 +464,7 @@ func (i *inspection) scriptFile(c command, source string, depth int) error {
 	if check {
 		return nil
 	}
+	i.named(c.cwd, name, "execute")
 	path, err := canonical(c.cwd, name)
 	if err != nil {
 		return err
@@ -400,6 +482,7 @@ func (i *inspection) scriptFile(c command, source string, depth int) error {
 	// The content is part of the key: a refused script that changes is asked again.
 	version := fmt.Sprintf("%x", sha256.Sum256(data))
 	child := &inspection{ctx: i.ctx, Call: i.Call, rules: i.rules, project: i.project, projects: i.projects, rewrite: map[string]bool{},
+		workspace: i.workspace, execDir: i.execDir, execLocal: i.execLocal,
 		gitPublish: i.gitPublish, script: name, scriptBase: depth + 1, lines: map[string]uint{}}
 	// Show the step itself: the user judges the line, not its number.
 	step := func(line uint) string {
@@ -418,7 +501,6 @@ func (i *inspection) scriptFile(c command, source string, depth int) error {
 			return err
 		}
 		indirect(step(child.line), version)
-		return nil
 	}
 	i.gitPublish = child.gitPublish
 	for _, f := range child.found {
@@ -555,6 +637,9 @@ func (i *inspection) gitFiles(cwd, sub string, args []string) {
 			return
 		}
 		action = "write"
+		if sub == "clean" {
+			action = "delete"
+		}
 	default:
 		return
 	}
@@ -568,7 +653,7 @@ func (i *inspection) gitFiles(cwd, sub string, args []string) {
 		}
 	}
 	for _, path := range paths {
-		if action == "write" {
+		if action != "read" {
 			i.named(cwd, path, action)
 			continue
 		}
@@ -650,7 +735,7 @@ func (i *inspection) shellRead(cwd, name string) {
 	i.named(cwd, name, "read")
 }
 
-func (i *inspection) shellWrite(cwd, path string) error {
+func (i *inspection) shellWrite(cwd, path string, text *string) error {
 	// Agents have addresses of their own, such as local://plan.md.
 	if strings.Contains(path, "://") {
 		return nil
@@ -659,7 +744,7 @@ func (i *inspection) shellWrite(cwd, path string) error {
 		i.unknown("dynamic-target")
 		return nil
 	}
-	return i.write(cwd, path)
+	return i.write(cwd, path, text)
 }
 
 func (i *inspection) files(c command) error {
@@ -847,7 +932,7 @@ func (i *inspection) files(c command) error {
 						return err
 					}
 					i.guards(path, root)
-					i.skills(c.cwd, src, path, root, "write")
+					i.access(c.cwd, src, path, root, "delete", nil)
 					if outside || root != "" && !inside(dest, root) {
 						deletes = append(deletes, src)
 					}
@@ -904,7 +989,7 @@ func (i *inspection) files(c command) error {
 		}
 	}
 	for _, path := range writes {
-		if err := i.shellWrite(c.cwd, path); err != nil {
+		if err := i.shellWrite(c.cwd, path, c.outputText()); err != nil {
 			return err
 		}
 	}
@@ -949,7 +1034,7 @@ func (i *inspection) program(c command) error {
 				name = filepath.Join(c.cwd, name)
 			}
 			if _, err := os.Stat(name); err == nil {
-				if err := i.shellWrite(c.cwd, name); err != nil {
+				if err := i.shellWrite(c.cwd, name, nil); err != nil {
 					return err
 				}
 			}
@@ -980,6 +1065,7 @@ func (i *inspection) program(c command) error {
 		return nil
 	}
 	i.shellRead(c.cwd, files[0])
+	i.named(c.cwd, files[0], "execute")
 	path, err := canonical(c.cwd, files[0])
 	if err != nil {
 		return err
@@ -992,11 +1078,18 @@ func (i *inspection) program(c command) error {
 	if err != nil {
 		return err
 	}
-	// Programs that are in Git were already accepted by somebody.
+	// Tracked programs are trusted for routine checks, not project prohibitions.
 	if root, err := GitRoot(path); err == nil && root != "" {
 		if rel, err := filepath.Rel(root, path); err == nil {
 			if out, err := i.git(root, "ls-files", "--", rel); err == nil && len(out) > 0 {
 				if out, err := i.git(root, "diff", "--name-only", "HEAD", "--", rel); err == nil && len(out) == 0 {
+					if i.hasDenials() {
+						text := string(data)
+						i.programInputs(text, c.cwd)
+						for _, match := range savesTo.FindAllStringSubmatch(text, -1) {
+							i.named(c.cwd, groups(match), "write")
+						}
+					}
 					return nil
 				}
 			}

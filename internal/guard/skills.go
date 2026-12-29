@@ -47,7 +47,7 @@ func (needs *requirements) collect(root string, settings *config.Skills) func(st
 				}
 			}
 			if protected {
-				return []policy.Finding{{Outcome: policy.Deny, Rule: "self-defense", Reason: "Only the user changes required skills and their guard settings.", Detail: rel}}
+				return []policy.Finding{{Outcome: policy.Deny, Rule: "self-defense", Reason: "Only the user changes protected agent rules, hooks and required skills.", Detail: rel}}
 			}
 		} else if skills.Document(rel) != "" {
 			// A rule covering ** must never prevent the prerequisite read.

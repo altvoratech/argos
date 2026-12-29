@@ -123,6 +123,13 @@ func reviewItems(root string, c *config.Config, changes docscan.ChangeSet, insta
 		for _, r := range g.Create {
 			rule("guard.create/"+r.Name, "files", r.Files, r.FileSet)
 		}
+		for _, r := range g.Deny {
+			if r.Command != nil {
+				rule("guard.deny/"+r.Name, "", nil, nil)
+			} else {
+				rule("guard.deny/"+r.Name, "files", r.Files, r.FileSet)
+			}
+		}
 		if g.Skills != nil {
 			for _, r := range g.Skills.Require {
 				rule("guard.skills.require/"+r.Name, "skills", r.Skills, r.FileSet)

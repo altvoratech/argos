@@ -501,6 +501,52 @@ files = ["src/services/**"]
 message = "Reuse a service that exists."
 ```
 
+### `[[guard.deny]]`
+
+Refuse a matching action **before it runs**, without an approval prompt. Each rule applies to connected agents and subagents. A refusal wins over `guard.create`, temporary grants, OMP session approvals and `allow_scripts`. `argos allow` cannot override it. While any denial is enabled, only you can edit the project's `argos.toml` and protected agent settings outside the agent.
+
+```toml
+# No new or edited alternate Argos configurations by name.
+[[guard.deny]]
+name = "parallel-config"
+files = ["argos.toml", "argos-*.toml", "argos.*.toml", "argos_*.toml"]
+except = ["./argos.toml"]
+on = ["write"]
+message = "Keep project rules in the root argos.toml."
+
+# Also catch a different TOML filename containing a guard or verify table.
+[[guard.deny]]
+name = "parallel-content"
+files = ["*.toml"]
+except = ["./argos.toml"]
+pattern = '(?m)^\s*\[{1,2}\s*(verify|guard)\s*(\.|\])'
+
+# Protect existing hooks too, including deletion and moves.
+[[guard.deny]]
+name = "hooks"
+files = ["scripts/hooks/**", ".githooks/**", ".husky/**"]
+on = ["write", "delete"]
+
+# Match a shell command. This does not run the expression as a script.
+[[guard.deny]]
+name = "publish"
+command = '^npm\s+publish\b'
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | Required, unique among denials. The decision and optional session log identify it as `deny/<name>`. |
+| `enabled` | Defaults to `true`. `false` disables enforcement but still validates the rule. |
+| `files`, `except` | Project [file patterns](#verify). `*.toml` matches at any depth; `./argos.toml` only at the Git root. An exception narrows this rule only. Both a link and its resolved target are checked for writes. |
+| `on` | Defaults to `["write"]` for files. `create` covers new targets only; `write` covers creation and editing, **not** removal. `delete` includes move sources. `read` checks explicit inputs; `execute` checks explicit executable and script paths, including `sh script.sh`. |
+| `pattern` | Optional [RE2](https://github.com/google/re2/wiki/Syntax) expression on proposed text. Only for `write` or `create`; without `files` all paths match. |
+| `command` | Alternative to `files`, `except` and `pattern`. RE2 on each parsed shell command, including nested commands and inspected shell scripts. Only `on = ["execute"]` applies. Match the executable basename followed by space-separated arguments after shell quoting and recognized wrappers such as `env` are removed. Anchor with `^` to avoid matching text inside other commands' arguments. |
+| `message` | Optional explanation shown to the agent. Do not include credentials. |
+
+For content rules, Argos checks the new body of a write or the added/replacement text of an edit, separately for each target, not the final file assembled on disk. Use `(?m)` for line anchors. If the target matches but the proposed text cannot be determined (for example a copy, a computed write or an older adapter that only reports paths), Argos refuses it. Keep content rules narrow. Refresh existing OpenCode connections with `argos project update --hooks` or `argos user update` and restart the agent to send proposed text to the local guard.
+
+These checks cover operations the adapter reports and the guard can identify. They do not sandbox arbitrary programs, expand every variable or inspect the effects of every build. A command rule is not a `verify.command` script. Use `argos project validate` to check a configuration before relying on it.
+
 ### `[guard.log]`
 
 Available for Oh My Pi, Antigravity CLI and OpenCode v2. Refresh the connection with `argos project update --hooks` or `argos user update`, then restart the agent. In the **Git root** of the project where you open the session, add this to `argos.toml`:
@@ -746,6 +792,7 @@ Connected agents send tool calls to Argos before execution. Routine actions proc
 | Changing `argos.toml`, Git hooks, GitHub Actions workflows or agent settings | Asks unless a stricter rule applies |
 | Changing `.agents/hooks.json`, `.opencode/plugins/argos.js` or removing their parent directories | Refuses |
 | Programs that delete files or write to a path that cannot be seen | Asks |
+| An action matching an enabled `[[guard.deny]]` | Refuses without asking, even with a creation grant |
 | New files under `[[guard.create]]` | Asks |
 | Running `argos guard` from inside the agent | Refuses |
 | Running guided `argos setup`, `argos init --setup`, `argos connect --user`, `argos update` or `argos uninstall` from inside the agent | Refuses; manage connections yourself |
@@ -753,6 +800,7 @@ Connected agents send tool calls to Argos before execution. Routine actions proc
 | Generating or updating the Argos guide from the agent | Asks |
 | Access covered by `[[guard.skills.require]]` without a valid read | Asks you once per action, or refuses with `on_missing = "deny"` |
 | Changing a required skill, agent hook or `argos.toml` while skill rules are enabled | Refuses; make these changes yourself outside the agent |
+| Changing protected agent settings or `argos.toml` while a denial is enabled | Refuses; make these changes yourself outside the agent |
 
 A literal example printed by Python or JavaScript, or a plain search pattern in `grep` or `rg`, is not a file read. File operands, input redirections, nested operations and computed effects are still inspected.
 

@@ -27,6 +27,23 @@ version = 1
 # files = ["src/services/**"]
 # message = "Reuse a service that exists."
 
+# Deny without asking. Write includes creation, not deletion.
+# [[guard.deny]]
+# name = "generated"
+# files = ["src/generated/**"]
+# except = ["src/generated/README.md"]
+# on = ["write", "delete"]
+# message = "Use the generator instead."
+
+# [[guard.deny]]
+# name = "debugger"
+# files = ["src/**/*.ts"]
+# pattern = '\bdebugger\b'
+
+# [[guard.deny]]
+# name = "publish"
+# command = '^npm\s+publish\b'
+
 # [guard.log]
 # enabled = true             # OMP, Antigravity or OpenCode: .argos/logs/<agent>/
 

@@ -1,6 +1,6 @@
 {
   "name": "@altvoratech/argos",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Independent CLI for Git and AI coding agents. Enforce project rules on commits and pushes, and require approval for risky agent actions.",
   "keywords": ["git-hooks", "repository-policy", "secret-scanning", "pre-push", "ci", "ai-agents", "coding-agents", "claude-code", "oh-my-pi", "developer-tools", "cli"],
   "author": { "name": "Genildo Cerqueira", "url": "https://github.com/Genildocs" },

@@ -290,7 +290,7 @@ func (i *inspection) guards(path, root string) {
 	}
 }
 
-func (i *inspection) write(cwd, name string) error {
+func (i *inspection) write(cwd, name string, text *string) error {
 	path, err := canonical(cwd, name)
 	if err != nil || path == os.DevNull || i.protected(name, path) {
 		return err
@@ -302,7 +302,7 @@ func (i *inspection) write(cwd, name string) error {
 	if !scratch(path, root) {
 		i.readOnly("This writes to a file.", path)
 	}
-	i.skills(cwd, name, path, root, "write")
+	i.access(cwd, name, path, root, "write", text)
 	if err := i.create(path, root); err != nil || root == "" {
 		return err
 	}
@@ -368,7 +368,7 @@ func (i *inspection) remove(cwd, name string, forced bool) error {
 		i.readOnly("This deletes a file.", path)
 	}
 	i.guards(path, root)
-	i.skills(cwd, name, path, root, "write")
+	i.access(cwd, name, path, root, "delete", nil)
 	if root != "" {
 		rel, err := filepath.Rel(root, path)
 		if err != nil {

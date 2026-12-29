@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestEventsOfAnAgent(t *testing.T) {
@@ -52,6 +53,115 @@ func TestEventsOfAnAgent(t *testing.T) {
 	ask(write, "ask")
 	if _, err := Handle(t.Context(), s, Event{Name: "PreToolUse", Session: "main", Cwd: dir, Tool: "edit", Input: json.RawMessage(`{"input":"?"}`)}); err == nil {
 		t.Error("an edit without a file must not pass")
+	}
+}
+
+func TestDenyBeforeApproval(t *testing.T) {
+	root := skillProject(t, logRules+`
+[[guard.create]]
+name = "hooks"
+files = ["scripts/hooks/**"]
+[[guard.deny]]
+name = "parallel"
+files = ["argos-*.toml", "argos.*.toml", "argos_*.toml"]
+on = ["create"]
+message = "Keep one configuration."
+[[guard.deny]]
+name = "reset"
+command = '^supabase\s+db\s+reset\b'
+[[guard.deny]]
+name = "off"
+files = ["**"]
+enabled = false
+`)
+	store := Store{Dir: t.TempDir()}
+	e := Event{Name: "PreToolUse", Adapter: "omp", Session: "one", Audit: true, Cwd: root, Tool: "write",
+		Input: json.RawMessage(`{"path":"scripts/hooks/argos-ui.toml","content":"private-content"}`)}
+	block := func(rule string) {
+		t.Helper()
+		answer, err := Handle(t.Context(), store, e)
+		out := answer.Specific
+		if err != nil || out == nil || out.Decision != "deny" || !strings.Contains(out.Reason, rule) ||
+			out.Create != nil || strings.Contains(out.Reason, "private-") || strings.Contains(out.Reason, "create/hooks") {
+			t.Fatalf("expected %s without approval or input disclosure: %+v %v", rule, out, err)
+		}
+	}
+	block("Keep one configuration.")
+	if err := store.Set(Permission{Project: root, Rule: "create/hooks", Until: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	e.Agent = "worker"
+	block("deny/parallel")
+	e.Input = json.RawMessage(`{"path":"scripts/hooks/check.js","content":"ok"}`)
+	if answer, err := Handle(t.Context(), store, e); err != nil || answer.Specific == nil || answer.Specific.Decision != "" {
+		t.Fatalf("unrelated write must still use the grant: %+v %v", answer.Specific, err)
+	}
+	e.Input = json.RawMessage(`{"path":"argos.toml","content":"version=1"}`)
+	block("self-defense")
+	e.Input = json.RawMessage(`{"path":".omp/extensions/argos.ts"}`)
+	block("self-defense")
+	e.Tool = "bash"
+	e.Input, _ = json.Marshal(map[string]string{"command": "supabase db reset --private-argument", "cwd": t.TempDir()})
+	block("deny/reset")
+	data, err := os.ReadFile(filepath.Join(root, ".argos/logs/omp/one.jsonl"))
+	log := string(data)
+	if err != nil || !strings.Contains(log, `"deny/parallel"`) || !strings.Contains(log, `"deny/reset"`) ||
+		strings.Contains(log, "private-") || strings.Contains(log, "argos-ui") || strings.Contains(log, `"approval"`) {
+		t.Fatalf("expected metadata-only denials: %s %v", log, err)
+	}
+}
+
+func TestDisabledDenialDoesNotLockConfiguration(t *testing.T) {
+	root := skillProject(t, `version = 1
+[[guard.deny]]
+name = "hooks"
+files = ["scripts/hooks/**"]
+enabled = false
+`)
+	store := Store{Dir: t.TempDir()}
+	e := Event{Name: "PreToolUse", Cwd: root, Session: "one", Tool: "write", Input: json.RawMessage(`{"path":"scripts/hooks/new.sh"}`)}
+	expectGuard(t, store, e, "")
+	e.Input = json.RawMessage(`{"path":"argos.toml"}`)
+	if answer, err := Handle(t.Context(), store, e); err != nil || answer.Specific == nil || answer.Specific.Decision != "ask" {
+		t.Fatalf("disabled rule changed normal configuration prompt: %+v %v", answer.Specific, err)
+	}
+}
+
+func TestDenyProposedContentPerTarget(t *testing.T) {
+	root := skillProject(t, `version = 1
+[[guard.deny]]
+name = "parallel-content"
+files = ["*.toml"]
+except = ["./sample.toml"]
+pattern = '(?m)^\s*\[{1,2}\s*(verify|guard)\s*(\.|\])'
+[[guard.deny]]
+name = "private"
+pattern = 'private-value'
+[[guard.deny]]
+name = "remove"
+files = ["old.txt"]
+on = ["delete"]
+`)
+	store := Store{Dir: t.TempDir()}
+	for _, tc := range []struct{ tool, input, want string }{
+		{"write", `{"path":"scripts/hooks/validacao.toml","content":"version=1\n[[verify.forbid]]"}`, "deny/parallel-content"},
+		{"write", `{"path":"sample.toml","content":"[verify]"}`, ""},
+		{"write", `{"path":"sub/sample.toml","content":"[guard.skills]"}`, "deny/parallel-content"},
+		{"write", `{"path":"settings.toml","content":"[other]"}`, ""},
+		{"write", `{"path":"unknown.toml"}`, "deny/parallel-content"},
+		{"write", `{"path":"empty.toml","content":""}`, ""},
+		{"edit", `{"file_path":"safe.txt","old_string":"private-value","new_string":""}`, ""},
+		{"edit", `{"path":"a.toml","edits":[{"newText":"ok"},{"newText":"[verify]"}]}`, "deny/parallel-content"},
+		{"multiedit", `{"file_path":"a.txt","edits":[{"new_string":"private-value"}]}`, "deny/private"},
+		{"edit", `{"input":"@@` + `:open a.toml\n@@` + `:find\n[verify]\n@@` + `:rep\n[other]\n@@` + `:open b.md\n@@` + `:find\nx\n@@` + `:after\n[verify]"}`, ""},
+		{"edit", `{"input":"@@` + `:open a.toml\n@@` + `:find\nx\n@@` + `:repn\n[[guard.deny]]"}`, "deny/parallel-content"},
+		{"apply_patch", `{"input":"*** Begin Patch\n*** Update File: a.toml\n-[verify]\n+[other]\n*** Add File: b.md\n+[verify]\n*** End Patch"}`, ""},
+		{"apply_patch", `{"input":"*** Add File: b.md\n+safe\n*** Add File: a.toml\n+[verify]"}`, "deny/parallel-content"},
+		{"apply_patch", `{"input":"*** Update File: old.txt\n*** Move to: b.md\n+safe"}`, "deny/remove"},
+		{"apply_patch", `{"input":"*** Delete File: old.txt"}`, "deny/remove"},
+		{"read", `{"path":"a.toml"}`, ""},
+	} {
+		expectGuard(t, store, Event{Name: "PreToolUse", Cwd: root, Session: "one", Tool: tc.tool, Input: json.RawMessage(tc.input)}, tc.want)
 	}
 }
 

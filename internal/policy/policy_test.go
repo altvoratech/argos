@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"testing"
 
 	"github.com/altvoratech/argos/internal/glob"
@@ -230,6 +231,59 @@ func TestNewFilesNeedPermission(t *testing.T) {
 	table{"ask create/services": ways, "allow": {"echo x > services/api.ts", "touch src/b.ts"}}.verify(t, c, rules)
 	allowed = true
 	table{"allow": {"touch services/b.ts", "mkdir services/sub"}}.verify(t, c, rules)
+}
+
+func TestProjectDenials(t *testing.T) {
+	c := checkout(t)
+	must(t, os.Symlink("src/a.ts", filepath.Join(c.Cwd, "alias")))
+	must(t, os.Symlink("../src/new.ts", filepath.Join(c.Cwd, "src/link.ts")))
+	must(t, os.WriteFile(filepath.Join(c.Cwd, "src/link-existing.ts"), []byte("existing"), 0o600))
+	must(t, os.WriteFile(filepath.Join(c.Cwd, "reset.sh"), []byte("echo ready\nenv supabase db reset\n"), 0o700))
+	must(t, os.WriteFile(filepath.Join(c.Cwd, "copy.sh"), []byte("cp types/db.ts src/new.ts\n"), 0o700))
+	must(t, os.WriteFile(filepath.Join(c.Cwd, "tools.sh"), []byte("echo ready\n"), 0o700))
+	files := func(pattern string) glob.Set {
+		t.Helper()
+		set, err := glob.Compile([]string{pattern})
+		must(t, err)
+		return set
+	}
+	p := &Project{AllowScripts: true, Deny: []DenyRule{
+		{Name: "new", Files: files("src/**"), Except: files("src/examples/**"), On: []string{"create"}},
+		{Name: "fixed", Files: files("src/a.ts"), On: []string{"write", "delete"}},
+		{Name: "private", Files: files("docs/guide.md"), On: []string{"read"}},
+		{Name: "tools", Files: files("tools.sh"), On: []string{"execute"}},
+		{Name: "reset", Command: regexp.MustCompile(`^supabase\s+db\s+reset\b`)},
+		{Name: "content", Files: files("*.toml"), Pattern: regexp.MustCompile(`(?m)^\[+verify\b`), On: []string{"write"}},
+	}}
+	rules := Rules{Project: func(root string) (*Project, error) { return p, nil }}
+	table{
+		"deny deny/new": {
+			"touch src/b.ts", "cd src && echo ok > b.ts", "mv draft/file src/b.ts", "git mv docs/guide.md src/b.ts",
+			"touch src/link.ts", "sh copy.sh", `python3 -c "open('src/new.ts','w')"`,
+			`node -e "fs.writeFileSync('src/new.ts','ok')"`,
+		},
+		"deny deny/fixed": {
+			"echo ok > alias", "touch src/a.ts", "rm src/a.ts", "rm -rf src", "git rm src/a.ts",
+			"mv src/a.ts draft/old.ts", "mv src draft/old", "git restore -- src/a.ts",
+			`node -e "fs.unlinkSync('src/a.ts')"`,
+		},
+		"deny deny/private": {"cat docs/guide.md", "cat < docs/guide.md", "cp docs/guide.md draft/", "git show HEAD:docs/guide.md"},
+		"deny deny/tools":   {"./tools.sh", "bash -e tools.sh", "node tools.sh", "source tools.sh"},
+		"deny deny/reset": {
+			"supabase db reset", "env X=1 /usr/bin/supabase 'db' reset --local", "cd /tmp && supabase db reset",
+			"echo $(supabase db reset)", "bash -c 'supabase db reset'", "sh reset.sh", "./reset.sh", ". ./reset.sh",
+		},
+		"deny deny/content": {
+			"cat > checks.toml <<'EOF'\nversion=1\n[[verify.forbid]]\nEOF",
+			"cp draft/checks checks.toml", "cat draft/checks | tee checks.toml",
+		},
+		"allow": {
+			"cat src/a.ts", "rm alias", "touch src/examples/demo.ts", "cat tools.sh", "sh -n tools.sh",
+			"touch src/link-existing.ts",
+			"supabase db diff", "echo 'supabase db reset'", "echo ok > checks.toml",
+			"cat > checks.toml <<'EOF'\n[other]\nEOF",
+		},
+	}.verify(t, c, rules)
 }
 
 func TestSkillTargets(t *testing.T) {

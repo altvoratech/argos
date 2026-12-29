@@ -157,7 +157,21 @@ func (native antigravityEvent) toolEvent(event *Event) bool {
 			return false
 		}
 		event.Tool = strings.TrimSuffix(call.Name, "_file")
-		event.Input, _ = json.Marshal(map[string]string{"path": path})
+		input := map[string]string{"path": path}
+		if event.Name == "PreToolUse" && event.Tool != "read" {
+			key, field := "Content", "content"
+			if event.Tool == "edit" {
+				key, field = "Replacement", "new_string"
+			}
+			if raw, ok := call.Args[key]; ok {
+				var value *string
+				if json.Unmarshal(raw, &value) != nil || value == nil {
+					return false
+				}
+				input[field] = *value
+			}
+		}
+		event.Input, _ = json.Marshal(input)
 		if event.Name == "PostToolUse" && event.Tool == "read" && !event.Failed && filepath.Base(path) == "SKILL.md" {
 			// Only the text actually returned by read_file can be evidence.
 			event.Result, _ = json.Marshal(map[string]string{"content": native.Result})

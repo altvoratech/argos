@@ -123,6 +123,10 @@ Use `go test -race ./internal/setup ./internal/cli -run 'GitHooks|HookCommand|CI
 
 The npm smoke test declines, accepts and repeats both sections, then checks a clean and a rejected commit with the local launcher. Do not install generated hooks over this repository's custom `.githooks`. To test root warnings, generate the guide and OMP extension in a disposable checkout whose `verify.root` excludes both directories. Ignore just the generated files and confirm another file in `.omp/` still fails.
 
+### Agent denials
+
+Run `go test -race ./internal/config ./internal/policy ./internal/guard -run 'Deny|Denial|AntigravityInspects'` and `node --test scripts/opencode.test.mjs`. In a disposable checkout, use the [denial examples](docs/usage.md#guarddeny) with a `guard.create` rule for the same directory. A new `scripts/hooks/argos-ui.toml` must be refused without opening a dialog, even with a grant. Test the content rule separately with `checks.toml` outside the hooks directory: adding a `[[verify.forbid]]` table must fail, but an unrelated table must pass. Repeat with a worker. Check that the optional session log records `deny/<name>` without the proposed content or a corresponding approval.
+
 ### OMP approvals
 
 Run `go test -race ./internal/guard ./internal/policy ./internal/cli` and the Node 24 npm smoke test below. The latter loads both scopes, changes input under a reused ID and checks origin labels, one-time approval, cancellation, session isolation and context resets. It also checks a global Claude hook against a project creation rule after removing the project hook. Repeat the Pi exercise with `--both --tui`: a read with one permitted use must cover one write and each service creation must prompt once.

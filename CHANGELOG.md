@@ -4,6 +4,12 @@ Changes that affect people who use Argos. The format follows [Keep a Changelog](
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-28
+
+### Added
+
+- `[[guard.deny]]` blocks matching agent file operations, proposed content and shell commands without prompting, even when a creation grant exists. Enabled denials also protect the project configuration and agent settings. Refresh OpenCode hooks to pass proposed text to the local guard.
+
 ## [0.1.1] - 2026-12-27
 
 ### Changed

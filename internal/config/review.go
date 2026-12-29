@@ -20,7 +20,7 @@ type RuleEdit struct {
 
 func reviewScope(table string) string {
 	switch table {
-	case "verify.forbid", "verify.frozen", "verify.same_keys", "verify.command", "verify.place", "guard.create":
+	case "verify.forbid", "verify.frozen", "verify.same_keys", "verify.command", "verify.place", "guard.create", "guard.deny":
 		return "files"
 	case "verify.together":
 		return "when"
@@ -230,8 +230,8 @@ func (b reviewBlock) replace(p *unstable.Parser, pending map[string]RuleEdit) []
 		}
 		delete(pending, id)
 	}
-	// Forbid and command allow an omitted files key (all files).
-	if e, ok := pending[b.id]; ok && (b.table == "verify.forbid" || b.table == "verify.command") {
+	// These rules allow an omitted files key (all files).
+	if e, ok := pending[b.id]; ok && (b.table == "verify.forbid" || b.table == "verify.command" || b.table == "guard.deny") {
 		at := bytes.IndexAny(data, "\r\n")
 		changes = append(changes, setupEdit{at, at, reviewNewline(data) + "files = [" + fileList(e.Values) + "]"})
 		delete(pending, b.id)

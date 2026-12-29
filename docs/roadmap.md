@@ -20,6 +20,12 @@ Use this repository and an npm project installed from its lockfile. Record the e
 
 See [Testing](../TESTING.md) for procedures. After field tests, decide whether skill checks need a local history beyond the session and whether `verify` should flag tracked files that depend on ignored ones.
 
+### Pending: parity across agent hooks
+
+- Add `guard.log` to Claude Code and Pi. Correlate calls, policy decisions, reported approvals and results across agents and subagents. Never infer a human choice from a missing event.
+- Give every agent the same guidance against bypassing a refusal. Test equivalent actions and verification failures across all five integrations, and document limits imposed by each host.
+- Report missing capabilities and offer safe upgrades for existing hooks without replacing user edits.
+
 ## Future implementations
 
 The [monitoring and session packages](architecture.md#future-implementations) already ship with Argos. Expanding those tools and adding the platforms and integrations below will wait until the project checks above are validated.

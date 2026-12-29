@@ -78,14 +78,20 @@ function target(cwd, path) {
 	return resolve(cwd, path);
 }
 
-// OpenCode trims operation headers, including indentation. Send every source
-// and move destination to the guard together, never the file bodies.
-function patch(cwd, value) {
+// OpenCode trims operation headers. Keep new rows on preflight only;
+// mark removals without forwarding old text.
+function patch(cwd, value, includeText) {
 	requireValue(text(value));
 	const lines = ["*** Begin Patch"];
 	for (const line of value.split("\n")) {
 		const match = /^\*\*\* ((?:Add|Update|Delete) File|Move to): (.*)$/s.exec(line.trim());
-		if (!match) continue;
+		if (!match) {
+			if (includeText && lines.length > 1) {
+				if (line.startsWith("+")) lines.push(line);
+				else if (line.startsWith("-")) lines.push("-");
+			}
+			continue;
+		}
 		const path = target(cwd, match[2].trim());
 		requireValue(!path.endsWith('"'), "Ambiguous patch target.");
 		lines.push(`*** ${match[1]}: ${path}`);
@@ -95,7 +101,7 @@ function patch(cwd, value) {
 	return lines.join("\n");
 }
 
-function action(cwd, event) {
+function action(cwd, event, includeText = false) {
 	const { tool, input, info } = event;
 	requireValue(text(tool) && text(event.id) && text(event.messageID) && typeof event.codemode === "boolean");
 	const call = (tool_name, tool_input = {}) => ({ argos_call: event.id, tool_name, tool_input });
@@ -107,7 +113,9 @@ function action(cwd, event) {
 		requireValue(text(input.command));
 		return call("bash", { command: input.command, cwd: input.workdir === undefined ? cwd : target(cwd, input.workdir) });
 	case "write":
+		return call(tool, { path: target(cwd, input.path), content: includeText ? input.content : undefined });
 	case "edit":
+		return call(tool, { path: target(cwd, input.path), new_string: includeText ? input.newString : undefined });
 	case "read":
 		return call(tool, { path: target(cwd, input.path) });
 	case "grep":
@@ -116,7 +124,7 @@ function action(cwd, event) {
 		return call(tool, { path: path === undefined ? cwd : target(cwd, path) });
 	}
 	case "patch":
-		return call("apply_patch", { input: patch(cwd, input.patchText) });
+		return call("apply_patch", { input: patch(cwd, input.patchText, includeText) });
 	case "skill":
 		requireValue(text(input.id));
 		return call("skill", { skill: input.id });
@@ -229,7 +237,7 @@ export default {
 		await ctx.tool.hook("execute.before", async event => {
 			if (inactive()) return;
 			const identity = actor(ctx.location, event);
-			const call = action(identity.cwd, event);
+			const call = action(identity.cwd, event, true);
 			const revision = revisions.get(event.sessionID);
 			const current = () => !shutdown.signal.aborted && !revision?.pending && revisions.get(event.sessionID) === revision;
 			requireValue(current(), "Session context changed. Start a new session.");

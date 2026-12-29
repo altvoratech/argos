@@ -5,6 +5,31 @@ import (
 	"testing"
 )
 
+func TestGuardDenyValidation(t *testing.T) {
+	const base = "version = 1\n[[guard.deny]]\nenabled = false\n"
+	for _, invalid := range []string{
+		`files=["x"]`, "name='a/b'\nfiles=['x']",
+		"name='x'\nfiles=['x']\n[[guard.deny]]\nname='x'\ncommand='foo'",
+	} {
+		if _, err := load(t, base+invalid); err == nil {
+			t.Errorf("accepted invalid name: %s", invalid)
+		}
+	}
+	for _, invalid := range []string{
+		"", `except=["x"]`, `files=[]`, `files=[""]`, `files=["../x"]`,
+		"files=[]\npattern='x'", "pattern='x'\nexcept=['/tmp']",
+		"files=['x']\npattern=''", `command=""`, `pattern="("`, `command="["`,
+		"files=['x']\non=[]", "files=['x']\non=['rename']", "pattern='x'\non=['write','delete']",
+		"pattern='x'\non=['read']", "pattern='x'\non=['execute']",
+		"command='x'\nfiles=['x']", "command='x'\nexcept=['x']", "command='x'\npattern='x'",
+		"command='x'\non=[]", "command='x'\non=['write']", "command='x'\non=['execute','read']",
+	} {
+		if _, err := load(t, base+"name='ban'\n"+invalid); err == nil {
+			t.Errorf("accepted invalid disabled rule: %s", invalid)
+		}
+	}
+}
+
 func TestSkillRuleValidation(t *testing.T) {
 	const base = `version = 1
 [guard.skills]

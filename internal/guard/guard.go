@@ -129,6 +129,7 @@ func handle(ctx context.Context, store Store, event Event, log *sessionLog) (Ans
 	if err != nil {
 		return Answer{}, err
 	}
+	call.StartDir = event.Cwd
 	grants, err := store.Permissions()
 	if err != nil {
 		return Answer{}, err
@@ -277,8 +278,18 @@ func loadGuard(root string) (*config.Guard, error) {
 
 func project(grants []Permission, root string, settings *config.Guard, required *requirements) *policy.Project {
 	p := &policy.Project{AllowScripts: settings.AllowScripts}
+	for _, r := range settings.Deny {
+		if r.Active() {
+			p.Deny = append(p.Deny, policy.DenyRule{
+				Name: r.Name, Message: r.Message, Files: r.FileSet, Except: r.ExceptSet,
+				On: r.On, Pattern: r.PatternRE, Command: r.CommandRE,
+			})
+		}
+	}
 	if s := settings.Skills; s != nil && s.Enabled {
 		p.SkillCheck = required.collect(root, s)
+	} else if len(p.Deny) != 0 {
+		p.SkillCheck = required.collect(root, &config.Skills{})
 	}
 	for _, r := range settings.Create {
 		allowed := slices.ContainsFunc(grants, func(p Permission) bool {
@@ -289,13 +300,144 @@ func project(grants []Permission, root string, settings *config.Guard, required 
 	return p
 }
 
-// The script of the edit tool of Oh My Pi, and the patches of Codex and others.
-var edited = regexp.MustCompile(`(?m)^(?:@@` + `:open |\*\*\* (?:Add|Update|Delete) File: |\*\*\* Move to: )(.+)$`)
+// Keep absent text distinct from a known empty replacement.
+type replacement struct {
+	NewString *string `json:"new_string"`
+	NewText   *string `json:"newText"`
+}
+
+func (r replacement) text() *string {
+	if r.NewString != nil && r.NewText == nil {
+		return r.NewString
+	}
+	if r.NewString == nil {
+		return r.NewText
+	}
+	return nil
+}
+
+type writeInput struct {
+	replacement
+	Content   *string       `json:"content"`
+	NewSource *string       `json:"new_source"`
+	Edits     []replacement `json:"edits"`
+}
+
+func (w writeInput) proposed(tool string) *string {
+	switch tool {
+	case "write":
+		return w.Content
+	case "notebookedit":
+		return w.NewSource
+	case "edit", "multiedit":
+		if w.Edits == nil && tool == "edit" {
+			return w.text()
+		}
+		if len(w.Edits) == 0 || w.replacement != (replacement{}) {
+			return nil
+		}
+		var b strings.Builder
+		for n, edit := range w.Edits {
+			text := edit.text()
+			if text == nil {
+				return nil
+			}
+			if n != 0 {
+				b.WriteByte('\n')
+			}
+			b.WriteString(*text)
+		}
+		text := b.String()
+		return &text
+	}
+	return nil
+}
+
+const editMarker = "@@" + ":"
+
+var edited = regexp.MustCompile(`^(` + editMarker + `open|\*\*\* (?:Add File|Update File|Delete File|Move to):) (.*)$`)
+
+// Only additions and replacements count, and only for their own file.
+// Older adapters may supply just headers; that leaves the content unknown.
+func scriptWrites(c *policy.Call, input string, isolated bool) error {
+	var file string
+	var omp, replacing, canMove bool
+	bodies := make(map[string]*strings.Builder)
+	for line := range strings.Lines(input) {
+		line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
+		if m := edited.FindStringSubmatch(line); m != nil && (!omp || m[1] == editMarker+"open") {
+			path := strings.Trim(strings.TrimSpace(m[2]), `"`)
+			if path == "" || strings.Contains(path, "://") {
+				if isolated {
+					return errors.New("invalid patch target")
+				}
+				path = ""
+			}
+			if m[1] == "*** Move to:" && canMove && file != "" {
+				c.Deletes = append(c.Deletes, file)
+				c.Writes = c.Writes[:len(c.Writes)-1]
+			}
+			omp, replacing, canMove = m[1] == editMarker+"open", false, m[1] == "*** Update File:"
+			file = path
+			if file != "" {
+				if m[1] == "*** Delete File:" {
+					c.Deletes = append(c.Deletes, file)
+					file = ""
+				} else {
+					c.Writes = append(c.Writes, file)
+				}
+			}
+			continue
+		}
+		if file == "" {
+			continue
+		}
+		add := false
+		if omp {
+			switch line {
+			case editMarker + "find":
+				replacing = false
+				continue
+			case editMarker + "rep", editMarker + "repn", editMarker + "before", editMarker + "after":
+				replacing = true
+			default:
+				if !replacing || line == "…" {
+					continue
+				}
+				if strings.HasPrefix(line, `\`+editMarker) || line == `\…` {
+					line = line[1:]
+				}
+				add = true
+			}
+		} else {
+			if line == "" || line[0] != '+' && line[0] != '-' {
+				continue
+			}
+			add, line = line[0] == '+', line[1:]
+		}
+		body := bodies[file]
+		if body == nil {
+			body = new(strings.Builder)
+			bodies[file] = body
+		}
+		if add {
+			body.WriteString(line)
+			body.WriteByte('\n')
+		}
+	}
+	if len(bodies) != 0 {
+		c.WriteText = make(map[string]string, len(bodies))
+		for path, body := range bodies {
+			c.WriteText[path] = strings.TrimSuffix(body.String(), "\n")
+		}
+	}
+	return nil
+}
 
 // call converts normalized tool inputs to paths and commands for the policy.
 func call(event Event) (policy.Call, error) {
 	c := policy.Call{Tool: strings.ToLower(event.Tool), Cwd: event.Cwd}
-	var in struct {
+	type arguments struct {
 		Path     string `json:"path"`
 		File     string `json:"file_path"`
 		Notebook string `json:"notebook_path"`
@@ -304,8 +446,18 @@ func call(event Event) (policy.Call, error) {
 		Code     string `json:"code"`
 		Input    string `json:"input"`
 	}
+	var in struct {
+		arguments
+		writeInput
+	}
 	if len(event.Input) > 0 {
-		err := json.Unmarshal(event.Input, &in)
+		// Other tools can use content and edits for unrelated values.
+		var args any = &in.arguments
+		switch c.Tool {
+		case "write", "edit", "multiedit", "notebookedit":
+			args = &in
+		}
+		err := json.Unmarshal(event.Input, args)
 		if !event.isolated() && strings.HasPrefix(c.Tool, "mcp__") {
 			// Its arguments may have any shape.
 			if in.Path != "" {
@@ -355,30 +507,21 @@ func call(event Event) (policy.Call, error) {
 	case "eval", "codemode":
 		c.Code = in.Code
 	case "write", "edit", "multiedit", "notebookedit", "apply_patch", "ast_edit":
-		for _, m := range edited.FindAllStringSubmatch(in.Input, -1) {
-			file := strings.Trim(strings.TrimSpace(m[1]), `"`)
-			if event.isolated() {
-				if file == "" || strings.Contains(file, "://") {
-					return c, errors.New("invalid patch target")
-				}
-				if strings.HasPrefix(m[0], "*** Delete File: ") {
-					c.Deletes = append(c.Deletes, file)
-					continue
-				}
-				if strings.HasPrefix(m[0], "*** Move to: ") && len(files) > 0 {
-					c.Deletes = append(c.Deletes, files[len(files)-1])
-					files = files[:len(files)-1]
-				}
-			}
-			if !strings.Contains(file, "://") {
-				files = append(files, file)
-			}
-		}
 		c.Writes = files
-		if len(files) == 0 && len(c.Deletes) == 0 && (event.isolated() || !strings.Contains(in.Path+in.Input, "://")) {
-			return c, fmt.Errorf("%s does not say which file it changes", event.Tool)
+		if in.Input != "" {
+			if err := scriptWrites(&c, in.Input, event.isolated()); err != nil {
+				return c, err
+			}
+		} else if text := in.proposed(c.Tool); text != nil && len(files) > 0 {
+			c.WriteText = make(map[string]string, len(files))
+			for _, file := range files {
+				c.WriteText[file] = *text
+			}
 		}
-		if len(files) == 0 && len(c.Deletes) == 0 {
+		if len(c.Writes) == 0 && len(c.Deletes) == 0 {
+			if event.isolated() || !strings.Contains(in.Path+in.Input, "://") {
+				return c, fmt.Errorf("%s does not say which file it changes", event.Tool)
+			}
 			c.Tool = "read"
 		}
 	case "read", "grep", "glob", "ls", "find":

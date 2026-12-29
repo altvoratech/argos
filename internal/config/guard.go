@@ -2,6 +2,7 @@ package config
 
 import (
 	"regexp"
+	"strings"
 
 	"github.com/altvoratech/argos/internal/glob"
 )
@@ -11,6 +12,7 @@ type Guard struct {
 	// AllowScripts does not ask about programs whose effects cannot be seen.
 	AllowScripts bool     `toml:"allow_scripts"`
 	Create       []Create `toml:"create"`
+	Deny         []Deny   `toml:"deny"`
 	Skills       *Skills  `toml:"skills"`
 	Log          struct {
 		Enabled bool `toml:"enabled"`
@@ -24,6 +26,80 @@ type Create struct {
 	Message string   `toml:"message"`
 
 	FileSet glob.Set `toml:"-"`
+}
+
+// Deny refuses a file operation or command without prompting. An omitted
+// expression is different from an empty expression (which matches everything).
+type Deny struct {
+	Name    string   `toml:"name"`
+	Files   []string `toml:"files"`
+	Except  []string `toml:"except"`
+	On      []string `toml:"on"`
+	Pattern *string  `toml:"pattern"`
+	Command *string  `toml:"command"`
+	Enabled *bool    `toml:"enabled"`
+	Message string   `toml:"message"`
+
+	FileSet, ExceptSet   glob.Set       `toml:"-"`
+	PatternRE, CommandRE *regexp.Regexp `toml:"-"`
+}
+
+func (r *Deny) Active() bool { return r.Enabled == nil || *r.Enabled }
+
+func (r *Deny) complete(at string, fail func(string, ...any)) {
+	expression := func(key, raw string) *regexp.Regexp {
+		re, err := regexp.Compile(raw)
+		if err != nil || strings.TrimSpace(raw) == "" {
+			fail("%s: set a valid, non-empty %s regular expression", at, key)
+		}
+		return re
+	}
+	if r.Command != nil {
+		if r.Files != nil || r.Except != nil || r.Pattern != nil {
+			fail("%s: command cannot be combined with files, except or pattern", at)
+		}
+		if r.On == nil {
+			r.On = []string{"execute"}
+		}
+		if len(r.On) != 1 || r.On[0] != "execute" {
+			fail("%s: command accepts only execute", at)
+		}
+		r.CommandRE = expression("command", *r.Command)
+		return
+	}
+	if r.Pattern != nil {
+		r.PatternRE = expression("pattern", *r.Pattern)
+		if r.Files == nil {
+			r.Files = []string{"**"}
+		}
+	}
+	if len(r.Files) == 0 {
+		fail("%s: set files, pattern or command", at)
+	}
+	var err error
+	if r.FileSet, err = glob.CompileWithRoot(r.Files); err != nil {
+		fail("%s: files: %v", at, err)
+	}
+	if r.ExceptSet, err = glob.CompileWithRoot(r.Except); err != nil {
+		fail("%s: except: %v", at, err)
+	}
+	if r.On == nil {
+		r.On = []string{"write"}
+	}
+	if len(r.On) == 0 {
+		fail("%s: on must not be empty", at)
+	}
+	for _, action := range r.On {
+		switch action {
+		case "create", "write":
+		case "delete", "read", "execute":
+			if r.Pattern != nil {
+				fail("%s: pattern accepts only create and write", at)
+			}
+		default:
+			fail("%s: on accepts create, write, delete, read and execute", at)
+		}
+	}
 }
 
 func (g *Guard) complete(fail func(string, ...any)) {
@@ -48,6 +124,15 @@ func (g *Guard) complete(fail func(string, ...any)) {
 			fail("%s: files: %v", at, err)
 		}
 		r.FileSet = set
+	}
+	for i := range g.Deny {
+		r := &g.Deny[i]
+		at := "guard.deny/" + r.Name
+		if !namePattern.MatchString(r.Name) || seen[at] {
+			fail("guard.deny #%d: set a valid, unique name", i+1)
+		}
+		seen[at] = true
+		r.complete(at, fail)
 	}
 }
 
