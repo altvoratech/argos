@@ -54,20 +54,44 @@ func Restrict(f *os.File) error {
 	if err != nil {
 		return err
 	}
-	raw, _, callErr := reopenFile.Call(f.Fd(), windows.WRITE_DAC|windows.READ_CONTROL,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, 0)
-	h := windows.Handle(raw)
-	if h == windows.InvalidHandle {
-		return callErr
+	h, err := reopen(f, windows.WRITE_DAC|windows.READ_CONTROL)
+	if err != nil {
+		return err
 	}
 	defer windows.CloseHandle(h)
 	if err := windows.SetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil); err != nil {
 		return err
 	}
-	if !Owned(h) {
+	if Owned(h) {
+		return nil
+	}
+	// An elevated process creates files owned by the Administrators group. The
+	// new list gives the user every right, which includes taking the file.
+	owner, _, err := sd.Owner()
+	if err != nil {
+		return err
+	}
+	taken, err := reopen(f, windows.WRITE_OWNER|windows.READ_CONTROL)
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(taken)
+	if err := windows.SetSecurityInfo(taken, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION, owner, nil, nil, nil); err != nil {
+		return err
+	}
+	if !Owned(taken) {
 		return fs.ErrPermission
 	}
 	return nil
+}
+
+func reopen(f *os.File, access uint32) (windows.Handle, error) {
+	raw, _, callErr := reopenFile.Call(f.Fd(), uintptr(access),
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, 0)
+	if h := windows.Handle(raw); h != windows.InvalidHandle {
+		return h, nil
+	}
+	return 0, callErr
 }
 
 func Private(f *os.File, _ os.FileInfo) bool {

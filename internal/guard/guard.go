@@ -170,14 +170,16 @@ func handle(ctx context.Context, store Store, event Event, log *sessionLog) (Ans
 	}
 	var required requirements
 	var creates []policy.Create
+	var createRoots []string
 	found := policy.Evaluate(ctx, call, policy.Rules{Own: store.own(), ReadOnly: locked, Project: func(root string) (*policy.Project, error) {
 		settings, err := log.settings(root)
 		if err != nil || settings == nil {
 			return nil, err
 		}
 		p := project(grants, root, settings, &required)
-		if root == event.Cwd {
-			creates = p.Create
+		// Windows can name the workspace in its short form, as RUNNER~1.
+		if sameDir(root, event.Cwd) {
+			createRoots, creates = append(createRoots, root), p.Create
 		}
 		return p, nil
 	}})
@@ -246,9 +248,23 @@ func handle(ctx context.Context, store Store, event Event, log *sessionLog) (Ans
 	// the displayed reasons: they can be truncated or supplied by the project.
 	if event.Adapter == "omp" && strongest == policy.Ask && len(found) == 1 &&
 		call.Tool == "write" && len(call.Writes) == 1 && call.Cwd == event.Cwd {
-		reply.Create = creationScope(call.Cwd, found[0], creates)
+		// The policy may have seen both names. Only the one of the file matches.
+		for _, root := range createRoots {
+			if reply.Create = creationScope(root, found[0], creates); reply.Create != nil {
+				break
+			}
+		}
 	}
 	return Answer{reply}, nil
+}
+
+func sameDir(a, b string) bool {
+	first, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	second, err := os.Stat(b)
+	return err == nil && os.SameFile(first, second)
 }
 
 // Bind the grant to the actual directory and the complete matching rule.

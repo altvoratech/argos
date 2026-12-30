@@ -22,6 +22,8 @@ Changes that affect people who use Argos. The format follows [Keep a Changelog](
 - On Windows, a skill folder that is a junction inside the project no longer breaks the list of skills.
 - The Oh My Pi, Pi and OpenCode hooks run Argos without a console window on Windows.
 - On Windows, searching files with a pattern such as `src/**/*.go` was refused as unverified.
+- On Windows, an elevated terminal got `permission denied` from setup, updates and the guard.
+- The session approval of Oh My Pi was not offered when the workspace was given by another name, such as a Windows short name.
 - A search whose pattern matches a secret in its folder, such as `.e*`, was not refused.
 - A command that reads a secret under a full path with spaces, such as `cp "/home/a user/.ssh/id_ed25519" x`, was not refused.
 

@@ -196,9 +196,11 @@ async function smokeUnix() {
   console.log("Antigravity and OpenCode project gates enforced local decisions");
   const event = { hook_event_name: "PreToolUse", session_id: "smoke", cwd: deep, tool_name: "Read", tool_input: { file_path: ".env" } };
   const hook = JSON.parse(readFileSync(join(app, ".claude/settings.json"))).hooks.PreToolUse[0].hooks[0];
-  const guard = hook.command.replace("${CLAUDE_PROJECT_DIR}", app);
-  assert.ok(guard.startsWith(join(app, "node_modules/")));
-  const answer = execFileSync(guard, hook.args, { cwd: deep, env, input: JSON.stringify(event) });
+  // Claude runs no shell: Node starts the project's launcher on every system.
+  assert.equal(hook.command, "node");
+  const args = hook.args.map((arg) => arg.replace("${CLAUDE_PROJECT_DIR}", app));
+  assert.ok(args[0].startsWith(join(app, "node_modules/")));
+  const answer = execFileSync(hook.command, args, { cwd: deep, env, input: JSON.stringify(event) });
   assert.equal(JSON.parse(answer).hookSpecificOutput.permissionDecision, "deny");
   assert.match(JSON.parse(answer).hookSpecificOutput.permissionDecisionReason, /^Argos \[project\] \(secret\)/);
   // Node 24 can load the generated TypeScript extension directly.
