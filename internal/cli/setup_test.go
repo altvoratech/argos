@@ -39,7 +39,7 @@ func noSetupFile(t *testing.T, path string) {
 }
 
 func TestSetupDeclineAndInterruptedInput(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	const original = "version=1\n[verify] # keep me\n[[http]]\nurl='https://example.invalid/private-value'\n"
 	project(t, original)
 	for _, answer := range []string{"q\n", "y\nask\nsource\nn\n", "y\nask\nsource\n\n", "y\nask\nsource\nq\n", "y\nask\nsource\n"} {
@@ -103,7 +103,7 @@ func TestSetupSkillScopesAndExistingConfiguration(t *testing.T) {
 
 func TestSetupContextOptionalChecksAndFreshness(t *testing.T) {
 	t.Chdir(t.TempDir())
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	doctorFile(t, "go.mod", "module example\n", 0o600)
 	doctorFile(t, "README.md", "first", 0o600)
 	const choices = "context\nn\ny\nsource\ny\ny\ndeny\ny\n"
@@ -155,7 +155,8 @@ func TestSetupDocsOnlyScansAfterConsent(t *testing.T) {
 	t.Setenv("PATH", bin)
 	marker := filepath.Join(bin, "ran")
 	t.Setenv("SCAN_MARKER", marker)
-	doctorFile(t, filepath.Join(bin, "souei"), "#!/bin/sh\necho invoked > \"$SCAN_MARKER\"\nexit 1\n", 0o700)
+	stubTool(t, filepath.Join(bin, "souei"), "echo invoked > \"$SCAN_MARKER\"\nexit 1",
+		"echo invoked > \"%SCAN_MARKER%\"\r\nexit /b 1")
 	const consent = "y\ny\nn\n"
 	guided(t, consent+"n\n", "setup", "docs")
 	noSetupFile(t, marker)
@@ -190,17 +191,17 @@ func TestSetupDocsProjectsNewRulesIntoSameScan(t *testing.T) {
 }
 
 func TestSetupAgentsAndSoueiAreIndependent(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	newRepo(t, "# original")
 	before := setupFile(t, config.FileName)
 	const settings = `{"permissions":{"allow":["Read"]},"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"other"}]}]}}`
 	doctorFile(t, ".claude/settings.json", settings, 0o600)
-	guided(t, "y\ny\nn\nn\nn\nn\n", "setup", "agents")
+	guided(t, agentAnswers("yynnn")+"n\n", "setup", "agents")
 	noSetupFile(t, ".omp")
 	if string(setupFile(t, ".claude/settings.json")) != settings {
 		t.Fatal("declining altered Claude settings")
 	}
-	guided(t, "y\ny\nn\nn\nn\ny\n", "setup", "agents")
+	guided(t, agentAnswers("yynnn")+"y\n", "setup", "agents")
 	var got struct {
 		Permissions struct{ Allow []string }
 		Hooks       map[string][]json.RawMessage
@@ -233,7 +234,7 @@ func TestSetupAgentsAndSoueiAreIndependent(t *testing.T) {
 }
 
 func TestSetupConflictLeavesOtherChoicesUntouched(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	newRepo(t, "")
 	before := setupFile(t, config.FileName)
 	doctorFile(t, ".omp/extensions/argos.ts", "my extension", 0o600)
@@ -252,13 +253,13 @@ func TestSetupIntegrationWarningsPreserveProjectPolicy(t *testing.T) {
 	r := newRepo(t, `root = ["argos.toml", ".gitignore", "src/"]`)
 	before := setupFile(t, config.FileName)
 	home := t.TempDir()
-	t.Setenv("HOME", home)
-	out := guided(t, "n\ny\nn\nn\nn\nn\n", "setup", "agents")
+	setHome(t, home)
+	out := guided(t, agentAnswers("nynnn")+"n\n", "setup", "agents")
 	if !strings.Contains(out, "verify.root excludes .omp/") {
 		t.Fatalf("missing warnings before confirmation: %s", out)
 	}
 	noSetupFile(t, ".omp")
-	guided(t, "n\ny\nn\nn\nn\ny\n", "setup", "agents")
+	guided(t, agentAnswers("nynnn")+"y\n", "setup", "agents")
 	// An older installation may already have both scopes.
 	doctorFile(t, filepath.Join(home, ".omp/agent/extensions/argos.ts"), "// Created by: argos connect omp\npi.on(\"tool_call\", guard);", 0o600)
 	guided(t, "n\ny\ny\n", "setup", "skills")
@@ -287,7 +288,7 @@ func TestSetupIntegrationWarningsPreserveProjectPolicy(t *testing.T) {
 }
 
 func TestSetupGitPreviewIsAtomic(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	newRepo(t, "")
 	const commit = ".git/hooks/commit-msg"
 	const push = ".git/hooks/pre-push"
@@ -311,6 +312,21 @@ func TestSetupGitPreviewIsAtomic(t *testing.T) {
 	out, err := output(t, "doctor")
 	if err != nil || !strings.Contains(out, commit+": installed") || !strings.Contains(out, push+": installed") {
 		t.Fatalf("installed hooks: %v, %s", err, out)
+	}
+}
+
+func TestSetupKeepsExistingGitHooks(t *testing.T) {
+	setHome(t, t.TempDir())
+	newRepo(t, "")
+	const commit, mine = ".git/hooks/commit-msg", "#!/bin/sh\necho mine\n"
+	doctorFile(t, commit, mine, 0o700)
+	stdin(t, strings.Repeat("n\n", 12))
+	out, err := output(t, "setup")
+	if err != nil || !strings.Contains(out, "Kept as it is: "+commit) || strings.Contains(out, "Install commit-msg and pre-push hooks?") {
+		t.Fatalf("an existing hook must not stop the setup: %v, %s", err, out)
+	}
+	if string(setupFile(t, commit)) != mine {
+		t.Fatal("changed the hook of the project")
 	}
 }
 

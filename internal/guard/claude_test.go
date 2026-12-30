@@ -79,6 +79,35 @@ func TestClaudeUserLifecyclePreservesSettings(t *testing.T) {
 	}
 }
 
+// Windows cannot start the npm launcher that older project settings name as the command.
+func TestClaudeProjectLauncherMovesToNode(t *testing.T) {
+	const launch = `"${CLAUDE_PROJECT_DIR}/node_modules/@altvoratech/argos/bin/argos.js"`
+	old := []byte(strings.ReplaceAll(strings.ReplaceAll(claude, `["guard"]`, `["guard", "--scope=project"]`), `"ARGOS_PATH"`, launch))
+	current := []byte(renderHook("claude", launch, false))
+	if !HasClaudeHook(old) || !HasClaudeHook(current) {
+		t.Fatal("did not detect a project launcher")
+	}
+	if change, err := manageClaude(current, current, current, UpdateAgent); err != nil || change != nil {
+		t.Fatalf("current settings changed: %s, %v", change, err)
+	}
+	updated, err := manageClaude(old, current, nil, UpdateAgent)
+	var settings struct{ Hooks map[string][]claudeGroup }
+	if err != nil || json.Unmarshal(updated, &settings) != nil {
+		t.Fatalf("cannot update: %s, %v", updated, err)
+	}
+	for event, groups := range settings.Hooks {
+		if len(groups) != 1 || groups[0].Hooks[0].Command != "node" {
+			t.Fatalf("%s was not moved to node: %s", event, updated)
+		}
+	}
+	for _, installed := range [][]byte{old, updated} {
+		removed, err := manageClaude(installed, current, nil, RemoveAgent)
+		if err != nil || HasClaudeHook(removed) {
+			t.Fatalf("cannot remove: %s, %v", removed, err)
+		}
+	}
+}
+
 func TestClaudeUserAdoptsOnlyCompleteLegacyHooks(t *testing.T) {
 	desired := userClaudeTemplate("/opt/argos")
 	legacy := []byte(strings.ReplaceAll(claude, `"ARGOS_PATH"`, `"/opt/argos"`))

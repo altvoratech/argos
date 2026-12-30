@@ -20,6 +20,21 @@ func canonical(cwd, path string) (string, error) {
 	if path == "" || cwd == "" || strings.ContainsRune(path, 0) {
 		return "", errTarget
 	}
+	if filepath.Separator == '\\' {
+		if path == "/dev/null" || path == "/dev/stdout" || path == "/dev/stderr" {
+			return os.DevNull, nil
+		}
+		// Drive-relative paths, device namespaces and alternate data streams
+		// cannot safely be resolved as project-relative names.
+		volume := filepath.VolumeName(path)
+		if volume != "" && (!filepath.IsAbs(path) || len(volume) != 2) || strings.Contains(path[len(volume):], ":") {
+			return "", errTarget
+		}
+		// As Windows does, a path from the root is on the drive of the directory.
+		if volume == "" && os.IsPathSeparator(path[0]) {
+			path = filepath.VolumeName(cwd) + path
+		}
+	}
 	if !filepath.IsAbs(path) {
 		path = cwd + string(filepath.Separator) + path
 	}
@@ -31,6 +46,9 @@ func resolve(path string, links int) (string, error) {
 		return "", errTarget
 	}
 	volume := filepath.VolumeName(path)
+	if filepath.Separator == '\\' && (len(volume) != 2 || volume[1] != ':' || !filepath.IsAbs(path)) {
+		return "", errTarget
+	}
 	dir := volume + string(filepath.Separator)
 	parts := strings.Split(filepath.ToSlash(path[len(volume):]), "/")
 	for n, part := range parts {
@@ -41,10 +59,27 @@ func resolve(path string, links int) (string, error) {
 			dir = filepath.Dir(dir)
 			continue
 		}
+		if filepath.Separator == '\\' && (strings.TrimRight(part, " .") != part || !filepath.IsLocal(part)) {
+			return "", errTarget
+		}
 		next := filepath.Join(dir, part)
 		info, err := os.Lstat(next)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return "", err
+		}
+		if filepath.Separator == '\\' && info != nil {
+			// Reject junctions and other redirects before following a
+			// possibly remote target. Expand NTFS short names even when
+			// only a parent exists and the final file is new.
+			if info.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
+				return "", errTarget
+			}
+			if strings.Contains(part, "~") {
+				next, err = filepath.EvalSymlinks(next)
+				if err != nil {
+					return "", err
+				}
+			}
 		}
 		if info != nil && info.Mode()&fs.ModeSymlink != 0 {
 			dest, err := os.Readlink(next)
@@ -260,8 +295,12 @@ func (i *inspection) own(path string, deleting bool) bool {
 
 // Logs remain protected even after logging is switched off.
 func (i *inspection) logPath(path string, deleting bool) bool {
-	if strings.Contains(filepath.ToSlash(path)+"/", "/.argos/logs/") ||
-		deleting && filepath.Base(path) == ".argos" {
+	name := path
+	if filepath.Separator == '\\' {
+		name = strings.ToLower(name)
+	}
+	if strings.Contains(filepath.ToSlash(name)+"/", "/.argos/logs/") ||
+		deleting && filepath.Base(name) == ".argos" {
 		i.add(Deny, "self-defense", "Only the user changes Argos session logs.", path, path)
 		return true
 	}
@@ -275,6 +314,9 @@ func (i *inspection) guards(path, root string) {
 		return
 	}
 	rel = filepath.ToSlash(rel)
+	if filepath.Separator == '\\' {
+		rel = strings.ToLower(rel)
+	}
 	first, _, _ := strings.Cut(rel, "/")
 	switch rel {
 	case ".agents", ".agents/hooks.json", ".opencode", ".opencode/plugins", ".opencode/plugins/argos.js":
@@ -351,11 +393,20 @@ func (i *inspection) remove(cwd, name string, forced bool) error {
 	}
 	// Unlinking a symlink removes its directory entry, not its referent.
 	dir, base := filepath.Split(name)
+	if filepath.Separator == '\\' && (!filepath.IsLocal(base) || strings.TrimRight(base, " .") != base || strings.Contains(base, ":")) {
+		return errTarget
+	}
 	parent, err := canonical(cwd, dir+".")
 	if err != nil {
 		return err
 	}
 	path := filepath.Join(parent, base)
+	if filepath.Separator == '\\' && strings.Contains(base, "~") {
+		path, err = canonical(cwd, name)
+		if err != nil {
+			return err
+		}
+	}
 	// Installed packages come back with one command, but only as a whole.
 	if (base != "node_modules" || protectedPath(parent)) && i.protected(name, path) {
 		return nil

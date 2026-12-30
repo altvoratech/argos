@@ -3,6 +3,7 @@
 package policy
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -253,6 +254,29 @@ func (i *inspection) named(cwd, name, action string) {
 		return
 	}
 	path, err := canonical(cwd, name)
+	folder := path // Where the repository is looked for.
+	if at := strings.IndexAny(name, "*?"); at >= 0 && action == "read" {
+		// A search also shows what its pattern matches.
+		pattern := name
+		if !filepath.IsAbs(pattern) {
+			pattern = cwd + string(filepath.Separator) + name
+		}
+		matches, _ := filepath.Glob(pattern)
+		for _, match := range matches {
+			i.named(cwd, match, action)
+		}
+		// Windows refuses these signs in file names. Check the folder that the
+		// pattern starts in, and keep the rest as it is written.
+		split := strings.LastIndexAny(name[:at], `/\`) + 1
+		if rest := name[split:]; err != nil && filepath.Separator == '\\' && !strings.Contains(rest, ":") && !strings.Contains(rest, "..") {
+			folder, err = canonical(cwd, cmp.Or(name[:split], "."))
+			path = filepath.Join(folder, rest)
+		}
+	}
+	if err != nil && filepath.Separator == '\\' {
+		i.unknown("unverified")
+		return
+	}
 	if (action == "write" || action == "delete") && err == nil && i.logPath(path, true) {
 		return
 	}
@@ -263,7 +287,7 @@ func (i *inspection) named(cwd, name, action string) {
 	if err != nil || i.rules.Project == nil {
 		return
 	}
-	if root, err := GitRoot(path); err == nil {
+	if root, err := GitRoot(folder); err == nil {
 		i.access(cwd, name, path, root, action, nil)
 	}
 }
@@ -430,7 +454,7 @@ func (i *inspection) create(path, root string) error {
 	for _, r := range project.Create {
 		if !r.Allowed && r.Files.Match(filepath.ToSlash(rel)) {
 			reason := "New files here need the permission of the user. " + r.Message
-			i.add(Ask, "create/"+r.Name, strings.TrimSpace(reason), rel, path)
+			i.add(Ask, "create/"+r.Name, strings.TrimSpace(reason), filepath.ToSlash(rel), path)
 		}
 	}
 	return nil

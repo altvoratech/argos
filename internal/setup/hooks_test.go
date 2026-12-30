@@ -152,7 +152,11 @@ func TestGitHooksKeepCustomAndDisabledHooks(t *testing.T) {
 	if err := os.Chmod(push, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	r.status(dir, "missing", "not executable")
+	if filepath.Separator == '\\' {
+		r.status(dir, "missing", "custom")
+	} else {
+		r.status(dir, "missing", "not executable")
+	}
 	if _, err := setup.PlanHooks(setup.New(r.root), r.root); err == nil {
 		t.Fatal("accepted a disabled custom hook")
 	}
@@ -173,7 +177,7 @@ func TestGitHooksRespectProjectDirectoryAndPreview(t *testing.T) {
 	}
 	commit := filepath.Join(r.root, dir, "commit-msg")
 	before, err := os.Stat(commit)
-	if err != nil || before.Mode()&0o500 != 0o500 {
+	if err != nil || before.Mode()&0o400 == 0 || filepath.Separator != '\\' && before.Mode()&0o100 == 0 {
 		t.Fatalf("commit-msg not readable and executable: %v", err)
 	}
 	if err := r.plan().Apply(); err != nil {
@@ -195,9 +199,7 @@ func TestGitHooksRespectProjectDirectoryAndPreview(t *testing.T) {
 func TestGitHooksRejectUnsafeAndHuskyPaths(t *testing.T) {
 	r := newHookRepo(t)
 	outside := t.TempDir()
-	if err := os.Symlink(outside, filepath.Join(r.root, "linked")); err != nil {
-		t.Fatal(err)
-	}
+	setup.DirLink(t, outside, filepath.Join(r.root, "linked"))
 	for _, dir := range []string{outside, "../external", ".", ".git/refs", "node_modules/hooks", "linked", ".husky/_"} {
 		r.git("", "config", "core.hooksPath", dir)
 		_, err := setup.PlanHooks(setup.New(r.root), r.root)

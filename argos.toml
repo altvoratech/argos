@@ -7,7 +7,7 @@ links = true
 required = ["README.md", "README.pt-BR.md", "CHANGELOG.md", "TESTING.md", "AGENTS.md", "LICENSE", "docs/usage.md", "docs/architecture.md", "docs/roadmap.md", ".githooks/commit-msg",".githooks/pre-push","scripts/check.sh"]
 root = [
   "README.md", "README.pt-BR.md", "CHANGELOG.md", "TESTING.md", "AGENTS.md", "LICENSE", "argos.toml", "go.mod", "go.sum", ".gitignore",
-  ".githooks/", ".github/", "cmd/", "docs/", "internal/", "npm/", "scripts/",".agents/"
+  ".gitattributes", ".githooks/", ".github/", "cmd/", "docs/", "internal/", "npm/", "scripts/",".agents/"
 ]
 
 [[verify.together]]

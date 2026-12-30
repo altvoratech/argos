@@ -77,10 +77,10 @@ func (r *Deny) complete(at string, fail func(string, ...any)) {
 		fail("%s: set files, pattern or command", at)
 	}
 	var err error
-	if r.FileSet, err = glob.CompileWithRoot(r.Files); err != nil {
+	if r.FileSet, err = glob.CompileLocal(r.Files, true); err != nil {
 		fail("%s: files: %v", at, err)
 	}
-	if r.ExceptSet, err = glob.CompileWithRoot(r.Except); err != nil {
+	if r.ExceptSet, err = glob.CompileLocal(r.Except, true); err != nil {
 		fail("%s: except: %v", at, err)
 	}
 	if r.On == nil {
@@ -119,7 +119,7 @@ func (g *Guard) complete(fail func(string, ...any)) {
 		if len(r.Files) == 0 {
 			fail("%s: set files", at)
 		}
-		set, err := glob.Compile(r.Files)
+		set, err := glob.CompileLocal(r.Files, false)
 		if err != nil {
 			fail("%s: files: %v", at, err)
 		}
@@ -197,7 +197,7 @@ func (s *Skills) complete(fail func(string, ...any)) {
 			fail("%s: set files and skills", at)
 		}
 		var err error
-		if r.FileSet, err = glob.Compile(r.Files); err != nil {
+		if r.FileSet, err = glob.CompileLocal(r.Files, false); err != nil {
 			fail("%s: files: %v", at, err)
 		}
 		seen := map[string]bool{}

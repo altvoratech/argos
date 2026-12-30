@@ -22,12 +22,15 @@ var agentChoices = []struct{ id, name string }{
 const (
 	agentNames       = "claude|omp|pi|antigravity|opencode"
 	antigravityLimit = "Antigravity CLI (agy 1.6.4): runtime hook failures can fail open and let actions run."
-	openCodeLimit    = "OpenCode v2 only (2.4.6): checks require the plugin to load and receive the tool event."
+	openCodeLimit    = "OpenCode v2 only: checks require the plugin to load and receive the tool event."
 )
 
 func agentLimit(agent string) string {
 	switch agent {
 	case "antigravity":
+		if filepath.Separator == '\\' {
+			return "Antigravity hook installation is unavailable on Windows."
+		}
 		return antigravityLimit
 	case "opencode":
 		return openCodeLimit
@@ -83,7 +86,7 @@ func runUninstall(flags *flag.FlagSet, args []string) error {
 
 func userRoot() (string, error) {
 	home, err := os.UserHomeDir()
-	if err != nil || !filepath.IsAbs(home) || home == "/" {
+	if err != nil || !filepath.IsAbs(home) || filepath.Dir(home) == filepath.Clean(home) {
 		return "", errors.New("cannot determine a safe home directory")
 	}
 	return home, nil
@@ -125,6 +128,9 @@ func manageAgents(user, remove bool, names []string) error {
 	if len(names) == 0 {
 		fmt.Println("Enter skips an agent. Type q to cancel.")
 		for _, a := range agentChoices {
+			if filepath.Separator == '\\' && a.id == "antigravity" {
+				continue
+			}
 			status := agentStatus(a.id)
 			if doctorHook(a.id, filepath.Join(root, guard.ConnectionFile(a.id, user))) {
 				if !remove {

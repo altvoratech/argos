@@ -59,12 +59,14 @@ func Find(root string) (string, error) {
 		_, err := os.Lstat(name)
 		return !errors.Is(err, os.ErrNotExist)
 	}
-	if present(local) || present(filepath.Join(modules, "@altvoratech", "souei")) {
-		if _, err := exec.LookPath(local); err != nil {
+	if present(local) || present(filepath.Join(modules, "@altvoratech", "souei")) ||
+		filepath.Separator == '\\' && (present(local+".cmd") || present(local+".exe")) {
+		program, err := exec.LookPath(local)
+		if err != nil {
 			return "", fmt.Errorf("cannot run the project's Souei: %w. Run: %s", err, install)
 		}
 		// Scans run in a temporary directory, not the caller's working directory.
-		return filepath.Abs(local)
+		return filepath.Abs(program)
 	}
 	file, err := exec.LookPath("souei")
 	if errors.Is(err, exec.ErrNotFound) {

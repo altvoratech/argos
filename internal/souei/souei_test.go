@@ -4,6 +4,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -15,7 +17,12 @@ func TestFindSouei(t *testing.T) {
 		t.Fatalf("no installation: %v", err)
 	}
 
-	global := filepath.Join(bin, "souei")
+	// npm installs a .cmd shim on Windows and runs no file without an extension.
+	windows, ext := runtime.GOOS == "windows", ""
+	if windows {
+		ext = ".cmd"
+	}
+	global := filepath.Join(bin, "souei"+ext)
 	if err := os.WriteFile(global, []byte("#!/bin/sh\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -29,16 +36,18 @@ func TestFindSouei(t *testing.T) {
 			t.Fatalf("broken installation masked: %q %v", got, err)
 		}
 	}
-	local := filepath.Join(root, "node_modules", ".bin", "souei")
+	local := filepath.Join(root, "node_modules", ".bin", "souei"+ext)
 	if err := os.MkdirAll(filepath.Dir(local), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink("missing", local); err != nil {
-		t.Fatal(err)
-	}
-	broken()
-	if err := os.Remove(local); err != nil {
-		t.Fatal(err)
+	if !windows {
+		if err := os.Symlink("missing", local); err != nil {
+			t.Fatal(err)
+		}
+		broken()
+		if err := os.Remove(local); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := os.Mkdir(local, 0o700); err != nil {
 		t.Fatal(err)
@@ -51,11 +60,16 @@ func TestFindSouei(t *testing.T) {
 		t.Fatal(err)
 	}
 	broken()
-	if err := os.WriteFile(local, []byte("#!/bin/sh\n"), 0o600); err != nil {
+	// The script that npm writes beside the shim does not run on Windows.
+	if err := os.WriteFile(strings.TrimSuffix(local, ext), []byte("#!/bin/sh\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	broken()
-	if err := os.Chmod(local, 0o700); err != nil {
+	if windows {
+		if err := os.WriteFile(local, []byte("@exit /b 0\r\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	} else if err := os.Chmod(local, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := Find("."); err != nil || got != local {

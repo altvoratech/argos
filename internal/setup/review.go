@@ -153,7 +153,7 @@ func (p *Plan) PlanReviewRestore(store *Plan, file string) ([]string, error) {
 	if c.before.info == nil {
 		return nil, errors.New("no such project review backup")
 	}
-	if c.before.info.Mode().Perm()&0o077 != 0 {
+	if !c.before.private {
 		return nil, errors.New("backup must be private to the current user")
 	}
 	invalid := errors.New("invalid review backup for this project")

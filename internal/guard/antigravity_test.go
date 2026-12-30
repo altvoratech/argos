@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -34,10 +35,14 @@ func agyReply(t *testing.T, store Store, input, want string) string {
 
 func TestAntigravityNativeDecisions(t *testing.T) {
 	root, store := skillProject(t, skillRules), Store{Dir: t.TempDir()}
+	status := "allow"
+	if filepath.Separator == '\\' {
+		status = "force_ask"
+	}
 	for _, tc := range []struct{ tool, args, want string }{
 		{"read_file", `{"Path":"src/schema.ts"}`, "allow"},
 		{"read_file", `{"Path":".env","cwd":"/","argos_choice":"approved_once"}`, "deny"},
-		{"run_command", `{"CommandLine":"git status","WaitMsBeforeAsync":5000}`, "allow"},
+		{"run_command", `{"CommandLine":"git status","WaitMsBeforeAsync":5000}`, status},
 		{"run_command", `{"CommandLine":"cat .env","WaitMsBeforeAsync":5000}`, "deny"},
 		{"run_command", `{"CommandLine":"argos project allow create/db"}`, "deny"},
 		{"run_command", `{"CommandLine":"argos guard --adapter=antigravity"}`, "deny"},
@@ -148,7 +153,7 @@ func TestAntigravityDeniesInvalidEnvelopeOrTool(t *testing.T) {
 		`{"private-value":`, `null`, valid + ` {}`,
 		strings.Replace(valid, `"rootConversationId":"main"`, `"rootConversationId":""`, 1),
 		strings.Replace(valid, `"conversationId":"main"`, `"conversationId":""`, 1),
-		strings.Replace(valid, root, "relative", 1),
+		strings.Replace(valid, fmt.Sprintf("%q", root), `"relative"`, 1),
 		strings.Replace(valid, `"id":"call"`, `"id":""`, 1),
 		strings.Replace(valid, `{"Path":"a"}`, `null`, 1),
 		strings.Replace(valid, `{"Path":"a"}`, `["private-value"]`, 1),
@@ -165,8 +170,12 @@ func TestAntigravityDeniesInvalidEnvelopeOrTool(t *testing.T) {
 
 func TestAntigravityPreserveOtherGroupsAndRejectConflicts(t *testing.T) {
 	const custom = `{"personal":{"SessionStart":[{"type":"command","command":"check","timeout":17}]}}`
-	first := []byte(antigravityHook(`"/tmp/argos-one"`, "global"))
-	second := []byte(antigravityHook(`"/tmp/argos-two"`, "global"))
+	dir := t.TempDir() // The launcher path must be absolute on every system.
+	hook := func(name string) []byte {
+		quoted, _ := json.Marshal(filepath.Join(dir, name))
+		return []byte(antigravityHook(string(quoted), "global"))
+	}
+	first, second := hook("argos-one"), hook("argos-two")
 	data, err := manageSettings("antigravity", []byte(custom), first, nil, InstallAgent)
 	if err != nil || !AntigravityInstalled(data) {
 		t.Fatalf("could not merge groups: %v", err)
@@ -195,6 +204,9 @@ func TestAntigravityPreserveOtherGroupsAndRejectConflicts(t *testing.T) {
 }
 
 func TestAntigravityLauncherPreservesDecisionsAndFailsClosed(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the Antigravity launcher needs Unix sh and /usr/bin/timeout")
+	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "Argos ' $PATH; tool")
 	quoted, _ := json.Marshal(path)

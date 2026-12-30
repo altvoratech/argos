@@ -3,7 +3,9 @@ package souei
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -85,19 +87,43 @@ esac
 		}
 	}
 	other := t.TempDir()
-	if err := os.Symlink(out, filepath.Join(other, "souei")); err != nil {
-		t.Fatal(err)
-	}
+	dirLink(t, out, filepath.Join(other, "souei"))
 	if _, err := savedHistory(t.Context(), "", other); err == nil {
 		t.Error("followed a linked report directory")
 	}
 }
 
+// dirLink links a directory. Windows uses a junction, which needs no privilege.
+func dirLink(t *testing.T, target, link string) {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if out, err := exec.Command(os.Getenv("ComSpec"), "/d", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
+		t.Fatalf("mklink: %v: %s", err, out)
+	}
+}
+
+// installContextSouei puts a fake Souei on PATH. Windows reaches the script through a
+// .cmd shim, as npm installs it, and runs it with the sh of Git.
 func installContextSouei(t *testing.T, script string) {
 	t.Helper()
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "souei"), []byte("#!/bin/sh\n"+script), 0o700); err != nil {
-		t.Fatal(err)
+	files := map[string]string{"souei": "#!/bin/sh\n" + script}
+	if runtime.GOOS == "windows" {
+		sh, err := exec.LookPath("sh")
+		if err != nil {
+			t.Fatal(err)
+		}
+		files["souei.cmd"] = "@\"" + sh + "\" \"%~dp0souei\" %*\r\n"
+	}
+	for name, text := range files {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(text), 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	t.Setenv("PATH", bin)
 }

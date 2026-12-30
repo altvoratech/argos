@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -15,10 +15,23 @@ const answer = permissionDecision => ({ hookSpecificOutput: {
 async function fixture(t) {
 	const cwd = await mkdtemp(join(tmpdir(), "argos opencode-"));
 	t.after(() => rm(cwd, { recursive: true, force: true }));
-	const executable = join(cwd, "argos (local)");
+	const name = process.platform === "win32" ? "argos (local).exe" : "argos (local)";
+	const executable = join(cwd, name);
 	// Stand in for the executable at the process boundary, not for the JS
 	// transport. Reject shell interpolation, wrong scope or the wrong cwd.
-	await writeFile(executable, `#!/bin/sh
+	if (process.platform === "win32") {
+		// Windows execFile needs a native binary. Node takes the first
+		// argument ("guard") as the script name in the requested cwd.
+		await copyFile(process.execPath, executable);
+		await writeFile(join(cwd, "guard"), `
+import { appendFileSync, readFileSync } from "node:fs";
+const [, , scope, adapter, ...rest] = process.argv;
+if (rest.length || !["--scope=project", "--scope=global"].includes(scope) || adapter !== "--adapter=opencode") process.exit(1);
+const input = readFileSync(0, "utf8");
+appendFileSync("calls", scope + " " + input + "\\n");
+process.stdout.write(JSON.parse(input).hook_event_name === "PreToolUse" ? readFileSync("reply") : "{}");
+`);
+	} else await writeFile(executable, `#!/bin/sh
 set -eu
 [ "$#" = 3 ] && [ "$1" = guard ] && [ "$3" = --adapter=opencode ] || exit 1
 [ "$2" = --scope=project ] || [ "$2" = --scope=global ] || exit 1
@@ -39,7 +52,7 @@ esac
 		const directory = join(cwd, scope, "plugins");
 		await mkdir(directory, { recursive: true });
 		const file = join(directory, "argos.js");
-		const target = scope === "project" ? "../../argos%20(local)" : pathToFileURL(executable).href;
+		const target = scope === "project" ? "../../" + encodeURIComponent(name) : pathToFileURL(executable).href;
 		await writeFile(file, template.replace('"ARGOS_PATH"', JSON.stringify(target)).replace("ARGOS_SCOPE", scope));
 		const plugin = (await import(pathToFileURL(file).href)).default;
 		const hooks = {};
@@ -167,7 +180,7 @@ test("canonical shell, patch, Code Mode and opaque inputs cannot set guard contr
 	assert.deepEqual(shell, { scope: "project", hook_event_name: "PreToolUse", argos_adapter: "opencode", argos_log: true,
 		session_id: "ses_one", agent_id: "build", argos_call: "call_one", cwd, tool_name: "bash", tool_input: { command, cwd: join(cwd, "src") } });
 	assert.equal(patch.tool_name, "apply_patch");
-	assert.equal(patch.tool_input.input, `*** Begin Patch\n*** Update File: ${cwd}/a\n*** Move to: ${cwd}/b\n-\n+new\n*** Delete File: ${cwd}/c\n*** End Patch`);
+	assert.equal(patch.tool_input.input, `*** Begin Patch\n*** Update File: ${join(cwd, "a")}\n*** Move to: ${join(cwd, "b")}\n-\n+new\n*** Delete File: ${join(cwd, "c")}\n*** End Patch`);
 	assert.equal(code.tool_name, "codemode");
 	assert.deepEqual(code.tool_input, { code: "await foo()" });
 	assert.equal(opaque.tool_name, "unknown");
@@ -179,7 +192,7 @@ test("only proposed text reaches preflight and no write bodies reach result even
 	const { cwd, load, calls } = await fixture(t);
 	const { before, after } = await load("project");
 	for (const action of [
-		event("write", { path: "a", content: "private body", cwd: "/wrong" }),
+		event("write", { path: join(cwd, "a"), content: "private body", cwd: "/wrong" }),
 		event("edit", { path: "b", oldString: "private body", newString: "", new_string: "untrusted" }),
 		event("patch", { patchText: "*** Begin Patch\n*** Update File: a\n@@\n private body\n-private body\n*** Add File: b\n+  private body  \n++line\n*** End Patch" }),
 	]) {
@@ -190,7 +203,7 @@ test("only proposed text reaches preflight and no write bodies reach result even
 	const [write, edit, patch] = rows.filter(row => row.hook_event_name === "PreToolUse");
 	assert.deepEqual(write.tool_input, { path: join(cwd, "a"), content: "private body" });
 	assert.deepEqual(edit.tool_input, { path: join(cwd, "b"), new_string: "" });
-	assert.equal(patch.tool_input.input, `*** Begin Patch\n*** Update File: ${cwd}/a\n-\n*** Add File: ${cwd}/b\n+  private body  \n++line\n*** End Patch`);
+	assert.equal(patch.tool_input.input, `*** Begin Patch\n*** Update File: ${join(cwd, "a")}\n-\n*** Add File: ${join(cwd, "b")}\n+  private body  \n++line\n*** End Patch`);
 	assert.doesNotMatch(JSON.stringify(rows.filter(row => row.hook_event_name === "PostToolUse")), /private body/);
 });
 

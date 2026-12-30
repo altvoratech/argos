@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/altvoratech/argos/internal/check"
@@ -22,15 +21,12 @@ const tailLines = 40
 func Run(ctx context.Context, dir string, r config.Command) (*Finding, string) {
 	ctx, cancel := context.WithTimeout(ctx, r.Timeout.Duration)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "sh", "-c", r.Run)
+	cmd := exec.CommandContext(ctx, shellPath(), "-c", r.Run)
 	cmd.Dir = dir
-	// The shell is not alone: stopping only it would leave the tests running.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 2 * time.Second
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
-	err := cmd.Run()
+	err := runShell(cmd)
 	if err == nil {
 		return nil, ""
 	}

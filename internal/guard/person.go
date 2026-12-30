@@ -5,10 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
-	"path/filepath"
-	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -25,29 +21,28 @@ var agents = []string{"claude", "omp", "pi", "ciel", "codex", "opencode", "agy",
 func Person(word, question string) error {
 	for _, name := range []string{"CLAUDECODE", "OMPCODE", "CODEX_SANDBOX", "GEMINI_CLI", "OPENCODE", "AGENT"} {
 		if os.Getenv(name) != "" {
-			return errAgent
+			return fmt.Errorf("%w (the variable %s is set)", errAgent, name)
 		}
 	}
-	for pid := os.Getppid(); pid > 1; {
-		out, err := exec.Command("ps", "-o", "ppid=,comm=", "-p", strconv.Itoa(pid)).Output()
-		if err != nil {
-			return fmt.Errorf("cannot tell who runs this: %w", err)
-		}
-		parent, name, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
-		if slices.Contains(agents, strings.ToLower(filepath.Base(strings.TrimSpace(name)))) {
-			return errAgent
-		}
-		if pid, err = strconv.Atoi(parent); err != nil {
-			return fmt.Errorf("cannot tell who runs this: %w", err)
-		}
+	if err := checkParents(); errors.Is(err, errAgent) {
+		return err
+	} else if err != nil {
+		return fmt.Errorf("cannot tell who runs this: %w", err)
 	}
-	terminal, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	input, err := os.Open(consoleIn)
 	if err != nil {
 		return errAgent
 	}
-	defer terminal.Close()
-	fmt.Fprintf(terminal, "%s\nType %q to confirm (Enter or anything else cancels): ", question, word)
-	typed, err := bufio.NewReader(terminal).ReadString('\n')
+	defer input.Close()
+	output, err := os.OpenFile(consoleOut, os.O_WRONLY, 0)
+	if err != nil {
+		return errAgent
+	}
+	defer output.Close()
+	if _, err := fmt.Fprintf(output, "%s\nType %q to confirm (Enter or anything else cancels): ", question, word); err != nil {
+		return err
+	}
+	typed, err := bufio.NewReader(input).ReadString('\n')
 	if err != nil {
 		return err
 	}

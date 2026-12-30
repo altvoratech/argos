@@ -4,6 +4,16 @@
 
 Install the CLI with `npm install --global @altvoratech/argos` or use a native binary. Installation alone does not connect agents. For optional repository checks, start with `argos init`, `argos doctor` and `argos verify` at the Git root. For automatic Git checks, configure [Git hooks](#git-hooks) and CI separately.
 
+## Windows x64 preview
+
+From the release after 0.2.0, install with npm as on Linux. You can also use the native [Windows build](../README.md#windows-x64) and [PowerShell guide](windows.md). Use Git for Windows for repository checks. `[[verify.command]]` still uses `sh -c`; Argos looks for `sh.exe` on `PATH` and then under Git's `bin` directory.
+
+Account settings default to `%USERPROFILE%\.config\argos` and state to `%USERPROFILE%\.local\state\argos`. Absolute `XDG_CONFIG_HOME` and `XDG_STATE_HOME` override the respective base directories. `init --user` selects the root of the configuration drive. Specify disk directories with forward slashes, such as `path = "D:/data"`. Use webhooks for notifications. Desktop alerts, inode counters and Linux disk writer attribution are unavailable.
+
+Keep `/` in rule patterns. Guard file patterns match case-insensitively on Windows. Git checks use the spelling recorded in Git.
+
+The Bash tool of Claude Code (Git Bash), Pi (Git Bash) and Oh My Pi is checked like on Linux. The guard reads `C:\...` between quotes, `/c/...`, `/tmp` and `/dev/null`, and asks before the command starts PowerShell, cmd, WSL, a `.bat`, `.cmd`, `.ps1` or `.vbs` file, or a Windows system tool such as `reg`, `schtasks`, `icacls` or `robocopy`. OpenCode and PowerShell tools run a language that Argos cannot read: the guard asks before each command and refuses them in read-only mode. An existing denial still takes priority. Antigravity installation requires Unix tools. Test each other adapter with a disposable checkout before relying on it.
+
 ## Which command do I need?
 
 | Goal | Command |

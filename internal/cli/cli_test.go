@@ -34,12 +34,18 @@ func output(t *testing.T, args ...string) (string, error) {
 		t.Fatal(err)
 	}
 	stdout := os.Stdout
+	// Drain concurrently: Windows pipes can fill before Run returns.
+	done := make(chan []byte, 1)
+	go func() {
+		defer read.Close()
+		text, _ := io.ReadAll(read)
+		done <- text
+	}()
 	os.Stdout = write
 	failed := Run(args)
 	os.Stdout = stdout
 	write.Close()
-	text, _ := io.ReadAll(read)
-	return string(text), failed
+	return string(<-done), failed
 }
 
 func TestInitSeparatesProjectAndMonitoring(t *testing.T) {

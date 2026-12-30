@@ -5,10 +5,45 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
+
+	"github.com/altvoratech/argos/internal/privatefile"
 )
+
+// DirLink links a directory. Windows uses a junction, which needs no privilege.
+// A relative target is relative to the folder of the link.
+func DirLink(t *testing.T, target, link string) {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(link), target)
+	}
+	if out, err := exec.Command("cmd", "/d", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
+		t.Fatalf("mklink: %v: %s", err, out)
+	}
+}
+
+func checkPrivate(t *testing.T, path string) {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !privatefile.Private(f, info) || filepath.Separator != '\\' && info.Mode().Perm() != 0o600 {
+		t.Fatalf("expected private file: %v, %v", info, err)
+	}
+}
 
 func put(t *testing.T, p *Plan, rel, text string) {
 	t.Helper()
@@ -63,10 +98,9 @@ func TestPlanDefersWritesAndPreservesPermissions(t *testing.T) {
 	if err := p.Apply(); err != nil {
 		t.Fatal(err)
 	}
-	if mode := checkFile(t, file, "Old").Mode().Perm(); mode != 0o750 {
+	if mode := checkFile(t, file, "Old").Mode().Perm(); mode != checkFile(t, other, "old").Mode().Perm() {
 		t.Fatalf("replacement mode %o", mode)
 	}
-	checkFile(t, other, "old")
 	if b, err := New(root).Read("a/b/empty"); err != nil || b == nil || len(b) != 0 {
 		t.Fatalf("empty file treated as absent: %v, %v", b, err)
 	}
@@ -97,11 +131,15 @@ func TestUserPlanOnlyRestrictsNewPaths(t *testing.T) {
 	if err := p.Apply(); err != nil {
 		t.Fatal(err)
 	}
-	if mode := checkFile(t, file, "updated").Mode().Perm(); mode != 0o640 {
+	if mode := checkFile(t, file, "updated").Mode().Perm(); filepath.Separator != '\\' && mode != 0o640 {
 		t.Fatalf("replacement mode %o", mode)
 	}
-	if mode := checkFile(t, filepath.Join(parent, "a/b/settings"), "private").Mode().Perm(); mode != 0o600 {
-		t.Fatalf("new file mode %o", mode)
+	settings := filepath.Join(parent, "a/b/settings")
+	checkFile(t, settings, "private")
+	checkPrivate(t, settings)
+	if filepath.Separator == '\\' {
+		checkPrivate(t, file)
+		return // Directory modes are POSIX-only.
 	}
 	for dir, want := range map[string]os.FileMode{"existing": 0o755, "existing/a": 0o700, "existing/a/b": 0o700} {
 		info, err := os.Stat(filepath.Join(root, dir))
@@ -160,9 +198,7 @@ func TestPlanRefusesEscapesAndLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	for link, target := range map[string]string{"alias": "real", "dangling": "absent"} {
-		if err := os.Symlink(target, filepath.Join(root, link)); err != nil {
-			t.Fatal(err)
-		}
+		DirLink(t, target, filepath.Join(root, link))
 	}
 	p := New(root)
 	for _, rel := range []string{"../file", "x/../../file", filepath.Join(root, "abs"), "real", "alias/file", "dangling", "dangling/file"} {
@@ -177,9 +213,7 @@ func TestPlanRefusesEscapesAndLinks(t *testing.T) {
 		}
 	}
 	put(t, p, "missing/file", "new")
-	if err := os.Symlink("real", filepath.Join(root, "missing")); err != nil {
-		t.Fatal(err)
-	}
+	DirLink(t, "real", filepath.Join(root, "missing"))
 	if err := p.Apply(); err == nil {
 		t.Fatal("accepted a link introduced after preview")
 	}
@@ -339,9 +373,7 @@ func TestReviewBackupRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	backup := filepath.Join(home, file)
-	if info, err := os.Stat(backup); err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("snapshot permissions: %v, %v", info, err)
-	}
+	checkPrivate(t, backup)
 	if err := p.PlanReviewBackup(NewUser(home), file); !errors.Is(err, os.ErrExist) {
 		t.Fatalf("reused review snapshot: %v", err)
 	}
@@ -372,7 +404,7 @@ func TestReviewBackupRoundTrip(t *testing.T) {
 	}
 	checkFile(t, filepath.Join(root, "argos.toml"), "old config")
 	checkFile(t, filepath.Join(root, doc), "")
-	if mode := checkFile(t, filepath.Join(root, script), "run this").Mode().Perm(); mode != 0o751 {
+	if mode := checkFile(t, filepath.Join(root, script), "run this").Mode().Perm(); filepath.Separator != '\\' && mode != 0o751 {
 		t.Fatalf("restored script mode: %o", mode)
 	}
 	if _, err := os.Stat(filepath.Join(root, guide)); !errors.Is(err, os.ErrNotExist) {
@@ -437,17 +469,28 @@ func TestReviewRejectsEditedOutputAndCorruptBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	backup := filepath.Join(home, "review")
+	// A newly created file inherits the directory ACL on Windows.
+	original := backup + ".original"
+	if err := os.Rename(backup, original); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(backup, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Chmod(backup, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := New(root).PlanReviewRestore(NewUser(home), "review"); err == nil {
 		t.Fatal("accepted a public backup")
 	}
-	if err := os.Chmod(backup, 0o600); err != nil {
+	if err := os.Remove(backup); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(backup)
-	if err != nil {
+	if err := os.Rename(original, backup); err != nil {
 		t.Fatal(err)
 	}
 	data[len(data)-1] ^= 1
@@ -461,9 +504,7 @@ func TestReviewRejectsEditedOutputAndCorruptBackup(t *testing.T) {
 
 func TestReviewRejectsUnsafeArchiveEntries(t *testing.T) {
 	root, home := t.TempDir(), t.TempDir()
-	if err := os.Symlink(t.TempDir(), filepath.Join(root, ".claude")); err != nil {
-		t.Fatal(err)
-	}
+	DirLink(t, t.TempDir(), filepath.Join(root, ".claude"))
 	for _, path := range []string{
 		".git/config", ".agents/skills/bad--name/SKILL.md", ".agents/skills/foo/../bar/x",
 		".agents/skills/foo/.git/config", `.agents/skills/foo/..\other`, ".claude/skills/foo/SKILL.md",

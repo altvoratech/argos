@@ -143,6 +143,24 @@ type Disk struct {
 	FillsCrit Duration `toml:"fills_crit"`
 }
 
+// UserDir keeps the XDG layout used by Argos and OpenCode on Windows.
+func UserDir() (string, error) {
+	if filepath.Separator != '\\' {
+		return os.UserConfigDir()
+	}
+	if dir := os.Getenv("XDG_CONFIG_HOME"); dir != "" {
+		if !filepath.IsAbs(dir) {
+			return "", errors.New("XDG_CONFIG_HOME must be absolute")
+		}
+		return dir, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".config"), nil
+}
+
 // Find returns the configuration of the project that contains dir or, failing that, the
 // user's own. The search goes up to the root of the Git repository.
 func Find(dir string) (string, error) {
@@ -162,7 +180,7 @@ func Find(dir string) (string, error) {
 		}
 		dir = parent
 	}
-	if home, err := os.UserConfigDir(); err == nil {
+	if home, err := UserDir(); err == nil {
 		file := filepath.Join(home, "argos", FileName)
 		if _, err := os.Stat(file); err == nil {
 			return file, nil

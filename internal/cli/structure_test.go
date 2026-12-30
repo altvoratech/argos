@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -47,7 +49,10 @@ func soueiRepo(t *testing.T, rules string) gitRepo {
 	if err := os.MkdirAll("node_modules/.bin", 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(program, "node_modules/.bin/souei"); err != nil {
+	// npm installs a .cmd shim on Windows, where a link needs a privilege.
+	if runtime.GOOS == "windows" {
+		stubTool(t, "node_modules/.bin/souei", "", "@call \""+program+"\" %*")
+	} else if err := os.Symlink(program, "node_modules/.bin/souei"); err != nil {
 		t.Fatal(err)
 	}
 	return r
@@ -142,10 +147,7 @@ func TestInitSoueiIsOptional(t *testing.T) {
 				t.Fatal(err)
 			}
 			// The presence of a project installation must not opt the user in.
-			r.write("node_modules/.bin/souei", "#!/bin/sh\nexit 1\n")
-			if err := os.Chmod("node_modules/.bin/souei", 0o700); err != nil {
-				t.Fatal(err)
-			}
+			stubTool(t, "node_modules/.bin/souei", "exit 1", "exit /b 1")
 			if _, err := output(t, tc.args...); err != nil {
 				t.Fatal(err)
 			}
@@ -185,9 +187,13 @@ func TestVerifyStructureNeedsSouei(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bin := t.TempDir()
-	if err := os.Symlink(git, bin+"/git"); err != nil {
-		t.Fatal(err)
+	// Git's own folder on Windows has no Souei; elsewhere it may share one.
+	bin := filepath.Dir(git)
+	if runtime.GOOS != "windows" {
+		bin = t.TempDir()
+		if err := os.Symlink(git, bin+"/git"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	t.Setenv("PATH", bin)
 	r.write("a.ts", "1\n")

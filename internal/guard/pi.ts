@@ -8,6 +8,8 @@ import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext, ToolCallEvent } from "@earendil-works/pi-coding-agent";
 
 const executable = fileURLToPath(new URL("ARGOS_PATH", import.meta.url));
+// Windows cannot start the npm launcher by itself, so Node does.
+const [program, ...launcher] = executable.endsWith(".js") ? ["node", executable] : [executable];
 const hookScope = "ARGOS_SCOPE";
 const origin = `Argos [${hookScope}]`;
 type Verdict = { block: true; reason: string } | undefined;
@@ -20,7 +22,7 @@ const checks = (globalThis as typeof globalThis & { [dispatch]?: Checks })[dispa
 
 async function guard(payload: string): Promise<Answer | undefined> {
 	const { promise, resolve, reject } = Promise.withResolvers<string>();
-	const child = execFile(executable, ["guard", `--scope=${hookScope}`], { timeout: 20_000 }, (error, stdout) => {
+	const child = execFile(program, [...launcher, "guard", `--scope=${hookScope}`], { timeout: 20_000, windowsHide: true }, (error, stdout) => {
 		if (error) reject(error);
 		else resolve(stdout);
 	});

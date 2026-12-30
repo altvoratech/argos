@@ -16,10 +16,21 @@ var errClaudeSettings = errors.New("cannot merge .claude/settings.json: expected
 type claudeHooks map[string][]json.RawMessage
 
 type claudeGroup struct {
-	Hooks []struct {
-		Command string
-		Args    []string
+	Hooks []claudeHook
+}
+
+type claudeHook struct {
+	Command string
+	Args    []string
+}
+
+// target is the Argos that a hook runs and its arguments. Node starts the npm
+// launcher of a project, which older settings name as the command itself.
+func (h claudeHook) target() (string, []string) {
+	if h.Command == "node" && len(h.Args) > 0 && strings.HasSuffix(h.Args[0], ".js") {
+		return h.Args[0], h.Args[1:]
 	}
+	return h.Command, h.Args
 }
 
 func readClaude(data []byte) (map[string]json.RawMessage, claudeHooks, error) {
@@ -51,12 +62,10 @@ func HasClaudeHook(data []byte) bool {
 			return true
 		}
 		// A native executable can have an arbitrary name.
-		if len(group.Hooks) == 1 && len(group.Hooks[0].Args) > 0 && group.Hooks[0].Args[0] == "guard" {
-			for _, template := range []string{claude, renderHook("claude", `""`, false), renderHook("claude", `""`, true)} {
-				_, expected, _ := readClaude([]byte(template))
-				if group.matchesTemplate(raw, expected["PreToolUse"][0]) {
-					return true
-				}
+		for _, template := range []string{claude, renderHook("claude", `""`, false), renderHook("claude", `""`, true)} {
+			_, expected, _ := readClaude([]byte(template))
+			if group.matchesTemplate(raw, expected["PreToolUse"][0]) {
+				return true
 			}
 		}
 	}
@@ -102,6 +111,9 @@ func manageClaude(old, desired, previous []byte, action AgentAction) ([]byte, er
 	}
 	conflict := errors.New("incomplete, duplicate or modified Argos hooks in .claude/settings.json")
 	_, legacy, _ := readClaude([]byte(claude))
+	var first claudeGroup
+	viaNode := len(next["PreToolUse"]) == 1 && json.Unmarshal(next["PreToolUse"][0], &first) == nil &&
+		len(first.Hooks) == 1 && first.Hooks[0].Command == "node"
 	positions := make(map[string]int)
 	legacyCount := 0
 	for event, groups := range hooks {
@@ -115,13 +127,18 @@ func manageClaude(old, desired, previous []byte, action AgentAction) ([]byte, er
 			}
 			want := expected[event]
 			match := len(want) == 1 && group.matchesTemplate(raw, want[0])
+			stale := false
 			if !match && len(want) == 1 && group.matchesTemplate(raw, legacy[event][0]) {
-				match = true
-				legacyCount++
+				match, stale = true, true
 			}
 			if match {
-				if _, found := positions[event]; found || group.Hooks[0].Command != currentPath {
+				path, _ := group.Hooks[0].target()
+				if _, found := positions[event]; found || path != currentPath {
 					return nil, conflict
+				}
+				// An update moves a launcher that Windows cannot start to Node.
+				if stale || viaNode && group.Hooks[0].Command != "node" {
+					legacyCount++
 				}
 				positions[event] = i
 			} else if group.callsArgos(currentPath, nextPath) {
@@ -163,27 +180,29 @@ func manageClaude(old, desired, previous []byte, action AgentAction) ([]byte, er
 func (hooks claudeHooks) launcher() string {
 	var group claudeGroup
 	if groups := hooks["PreToolUse"]; len(groups) == 1 && json.Unmarshal(groups[0], &group) == nil && len(group.Hooks) == 1 {
-		return group.Hooks[0].Command
+		path, _ := group.Hooks[0].target()
+		return path
 	}
 	return ""
 }
 
 func (group claudeGroup) callsArgos(current, next string) bool {
 	for _, h := range group.Hooks {
-		if h.Command == "" {
+		path, args := h.target()
+		if path == "" {
 			continue
 		}
-		if h.Command == current || h.Command == next {
+		if path == current || path == next {
 			return true
 		}
 		// Also reject other installations and the older shell command form.
-		fields := strings.Fields(filepath.Base(h.Command))
+		fields := strings.Fields(filepath.Base(path))
 		if len(fields) == 0 {
 			continue
 		}
 		base := strings.Trim(fields[0], `"'`)
-		if base == "argos" || base == "argos.js" {
-			if len(fields) > 1 && fields[1] == "guard" || len(h.Args) > 0 && h.Args[0] == "guard" {
+		if base == "argos" || base == "argos.js" || filepath.Separator == '\\' && strings.EqualFold(base, "argos.exe") {
+			if len(fields) > 1 && fields[1] == "guard" || len(args) > 0 && args[0] == "guard" {
 				return true
 			}
 		}
@@ -194,19 +213,28 @@ func (group claudeGroup) callsArgos(current, next string) bool {
 // Compare everything but the launcher first, so even a renamed executable
 // from an untracked install is a conflict, never a reason to add a second set.
 func (group claudeGroup) matchesTemplate(raw, template json.RawMessage) bool {
-	if len(group.Hooks) != 1 || len(group.Hooks[0].Args) == 0 || group.Hooks[0].Args[0] != "guard" {
+	if len(group.Hooks) != 1 {
 		return false
 	}
-	decode := func(data json.RawMessage) map[string]any {
+	if _, args := group.Hooks[0].target(); len(args) == 0 || args[0] != "guard" {
+		return false
+	}
+	// Compare everything but the way Argos is started.
+	bare := func(data json.RawMessage) map[string]any {
 		decoder := json.NewDecoder(bytes.NewReader(data))
 		decoder.UseNumber() // Do not round a modified timeout to the expected value.
 		var value map[string]any
 		decoder.Decode(&value) // Already validated by readClaude.
+		hook := value["hooks"].([]any)[0].(map[string]any)
+		if args, _ := hook["args"].([]any); hook["command"] == "node" && len(args) > 0 {
+			if script, _ := args[0].(string); strings.HasSuffix(script, ".js") {
+				hook["args"] = args[1:]
+			}
+		}
+		delete(hook, "command")
 		return value
 	}
-	want := decode(template)
-	want["hooks"].([]any)[0].(map[string]any)["command"] = group.Hooks[0].Command
-	return reflect.DeepEqual(decode(raw), want)
+	return reflect.DeepEqual(bare(raw), bare(template))
 }
 
 // readClaude has checked the syntax. Check the original tokens too: decoding

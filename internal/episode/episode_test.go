@@ -138,7 +138,10 @@ func TestAnUndeliveredAlertIsNotForgotten(t *testing.T) {
 
 func TestAlertsSurviveAFullDisk(t *testing.T) {
 	w := newWorld(t)
-	os.RemoveAll(w.dir) // Nothing can be saved from here on.
+	// Make the state destination unusable without unlinking the live lock.
+	if err := os.Mkdir(filepath.Join(w.dir, openFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := w.see(0, check.Critical); err == nil {
 		t.Error("the state was not saved, and nothing said so")
 	}

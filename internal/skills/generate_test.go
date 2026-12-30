@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -104,7 +105,11 @@ func TestInstallRefusesLinkedDestinations(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Symlink(relative, path); err != nil {
+			if link != GeneratedPath {
+				dirLink(t, target, relative, path)
+			} else if runtime.GOOS == "windows" {
+				t.Skip("a file symlink needs a privilege on Windows")
+			} else if err := os.Symlink(relative, path); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := Install(setup.New(root), []byte("generated"), false); err == nil {

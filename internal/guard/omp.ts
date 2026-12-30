@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext, ReadToolResultEvent, ToolCallEvent, ToolResultEvent } from "@oh-my-pi/pi-coding-agent";
 
 const executable = fileURLToPath(new URL("ARGOS_PATH", import.meta.url));
+// Windows cannot start the npm launcher by itself, so Node does.
+const [program, ...launcher] = executable.endsWith(".js") ? ["node", executable] : [executable];
 const hookScope = "ARGOS_SCOPE";
 const origin = `Argos [${hookScope}]`;
 
@@ -30,7 +32,7 @@ const checks = (globalThis as typeof globalThis & { [dispatch]?: Checks })[dispa
 
 function argos(event: object | string): Promise<Answer> {
 	return new Promise((resolve, reject) => {
-		const child = spawn(executable, ["guard", `--scope=${hookScope}`], { stdio: ["pipe", "pipe", "pipe"], timeout: 20_000 });
+		const child = spawn(program, [...launcher, "guard", `--scope=${hookScope}`], { stdio: ["pipe", "pipe", "pipe"], timeout: 20_000, windowsHide: true });
 		let out = "";
 		let problem = "";
 		child.stdout.on("data", (data) => (out += data));

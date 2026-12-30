@@ -184,6 +184,9 @@ func interactive(root, topic string, init, offer bool) error {
 	}
 	language, patterns := sources(root)
 	fmt.Printf("\nArgos — Project setup\nProject: %s\nLanguage: %s\nEnter keeps the default. Type q to cancel.\n", check.Clean(root), language)
+	if topic == "" || topic == "agents" {
+		fmt.Println("This changes only this project. To protect agents in every project: argos user setup")
+	}
 	if topic == "" {
 		if err := s.suggestChecks(p); err != nil {
 			return endPrompt(err)
@@ -208,6 +211,9 @@ func interactive(root, topic string, init, offer bool) error {
 	if p.err == nil && (topic == "" || topic == "agents") {
 		fmt.Println("\nAgents — only this project. Choose which agents to connect. Enter skips an agent.")
 		for _, agent := range agentChoices {
+			if filepath.Separator == '\\' && agent.id == "antigravity" {
+				continue
+			}
 			if userHook(agent.id) {
 				fmt.Printf("%s: user hook already detected. Skipping project installation.\n", agent.name)
 				if !isHome(root) && doctorHook(agent.id, filepath.Join(root, guard.ConnectionFile(agent.id, false))) {
@@ -231,8 +237,15 @@ func interactive(root, topic string, init, offer bool) error {
 	if p.err == nil && topic == "" {
 		if _, err := os.Lstat(filepath.Join(root, ".git")); err == nil {
 			fmt.Println("\nGit — optional checks for commits, pushes and pull requests.")
-			s.hooks = p.yes("Install commit-msg and pre-push hooks?", false)
-			s.ci = p.yes("Create a GitHub Actions workflow using locked npm dependencies?", false)
+			// A file that setup would refuse to replace must not cost the other choices.
+			s.hooks = !kept(root, func(plan *setup.Plan) error {
+				_, err := setup.PlanHooks(plan, root)
+				return err
+			}) && p.yes("Install commit-msg and pre-push hooks?", false)
+			s.ci = !kept(root, func(plan *setup.Plan) error {
+				_, err := setup.PlanCI(plan, root, false)
+				return err
+			}) && p.yes("Create a GitHub Actions workflow using locked npm dependencies?", false)
 		}
 	}
 	if p.err != nil {
@@ -243,6 +256,16 @@ func interactive(root, topic string, init, offer bool) error {
 		s.config = nil
 	}
 	return s.apply(p)
+}
+
+// kept says why a part is not offered: the project already has its own file.
+func kept(root string, preview func(*setup.Plan) error) bool {
+	var existing setup.Existing
+	if !errors.As(preview(setup.New(root)), &existing) {
+		return false
+	}
+	fmt.Println("Kept as it is:", check.Clean(existing.Error()))
+	return true
 }
 
 // The wizard has dedicated skill and Souei choices. Offer only checks not
@@ -444,7 +467,8 @@ func (s *projectSetup) apply(p *prompts) error {
 	}
 	if len(s.agents)+len(s.remove) > 0 || s.hooks || s.ci {
 		root, err := projectRoot()
-		if err != nil || root != s.root {
+		real, resolveErr := filepath.EvalSymlinks(s.root)
+		if err != nil || resolveErr != nil || root != real {
 			return errors.New("agent connections, Git hooks and CI require the Git project root; no changes made")
 		}
 	}

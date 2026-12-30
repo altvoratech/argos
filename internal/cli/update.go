@@ -185,7 +185,7 @@ func updateStorage(root string, user bool) (store *setup.Plan, file, record stri
 		}
 		name = fmt.Sprintf("project-%x", sha256.Sum256([]byte(root)))
 	}
-	return setup.NewUser(home), filepath.Join(dir, name+".argos-backup"), record, nil
+	return setup.NewUser(home), filepath.ToSlash(filepath.Join(dir, name+".argos-backup")), record, nil
 }
 
 func restoreUpdate(p *prompts, plan *setup.Plan, root string, user bool) error {

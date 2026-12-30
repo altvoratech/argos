@@ -35,7 +35,7 @@ jobs:
   publish:
     needs: ci
     runs-on: ubuntu-latest
-    timeout-minutes: 45 # npm can take minutes to show each of the three packages.
+    timeout-minutes: 45 # npm can take minutes to show each of the four packages.
     # Require owner review here and restrict each npm trusted publisher to this environment.
     environment: npm
     permissions:
@@ -56,7 +56,13 @@ jobs:
       - run: node npm/release.mjs dist --publish
   smoke:
     needs: publish
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-x64, os: ubuntu-latest }
+          - { target: win32-x64, os: windows-latest }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -66,4 +72,4 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - run: node npm/smoke.mjs --published linux-x64
+      - run: node npm/smoke.mjs --published ${{ matrix.target }}

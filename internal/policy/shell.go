@@ -33,7 +33,10 @@ func word(parts []syntax.WordPart, quoted bool) string {
 	for _, part := range parts {
 		switch p := part.(type) {
 		case *syntax.Lit:
-			if strings.Contains(p.Value, `\`) || !quoted && strings.ContainsAny(p.Value, "{}") {
+			// Between double quotes, a backslash is itself unless it escapes: Git
+			// Bash users write "C:\dir\file", and skipping it would hide the target.
+			separator := filepath.Separator == '\\' && quoted && !escape.MatchString(p.Value)
+			if !separator && strings.Contains(p.Value, `\`) || !quoted && strings.ContainsAny(p.Value, "{}") {
 				return ""
 			}
 			text.WriteString(p.Value)
@@ -60,7 +63,39 @@ func word(parts []syntax.WordPart, quoted bool) string {
 		}
 		value = home + value[1:]
 	}
+	if filepath.Separator == '\\' {
+		return msysPath(value)
+	}
 	return value
+}
+
+var escape = regexp.MustCompile("\\\\[$`\"\\\\\n]")
+
+// Git Bash spells a drive as /c/ and mounts the user's temporary folder at /tmp.
+// A drive that does not exist is left alone: "/a/p" is a script of sed.
+func msysPath(value string) string {
+	if value == "/tmp" || strings.HasPrefix(value, "/tmp/") {
+		return filepath.ToSlash(os.TempDir()) + value[len("/tmp"):]
+	}
+	if len(value) > 3 && value[0] == '/' && value[2] == '/' && (value[1]|0x20 >= 'a' && value[1]|0x20 <= 'z') {
+		drive := value[1:2] + ":/"
+		if _, err := os.Stat(drive); err == nil {
+			return drive + value[3:]
+		}
+	}
+	return value
+}
+
+// windowsProgram reports what a bash command can start on Windows that reads
+// its own language or changes the system outside of what this policy knows.
+func windowsProgram(c command) bool {
+	switch filepath.Ext(c.head) {
+	case ".bat", ".cmd", ".ps1", ".vbs":
+		return true
+	}
+	return slices.Contains([]string{"powershell", "pwsh", "cmd", "wsl", "wscript", "cscript", "mshta", "rundll32",
+		"winpty", "start", "reg", "regedit", "schtasks", "sc", "net", "wmic", "diskpart", "format", "vssadmin",
+		"bcdedit", "icacls", "takeown", "msiexec", "robocopy", "taskkill", "shutdown"}, c.head)
 }
 
 func (c *command) assignment(value string) {
@@ -89,6 +124,9 @@ func (c *command) parse(call *syntax.CallExpr) {
 		}
 		c.binary, c.args = c.args[0], c.args[1:]
 		c.head = filepath.Base(c.binary)
+		if filepath.Separator == '\\' {
+			c.head = strings.TrimSuffix(strings.ToLower(c.head), ".exe")
+		}
 		switch c.head {
 		case "env", "nice", "ionice", "nohup", "exec", "command", "builtin", "xargs", "time":
 			c.stdinArgs = c.stdinArgs || c.head == "xargs"
@@ -361,7 +399,7 @@ func (i *inspection) shell(source, cwd string, depth int) error {
 		switch c.head {
 		case "?":
 			i.unknown("dynamic-command")
-		case "sudo", "doas", "su", "pkexec":
+		case "sudo", "doas", "su", "pkexec", "runas":
 			i.add(Deny, "privilege", "Agents do not run commands as another user. Ask the user to run it.", c.head)
 		case "eval":
 			if slices.Contains(args, "") {
@@ -423,6 +461,12 @@ func (i *inspection) shell(source, cwd string, depth int) error {
 			}
 			if strings.HasPrefix(c.head, "mcp__") {
 				i.external(c.head)
+				return nil
+			}
+			if filepath.Separator == '\\' && windowsProgram(c) {
+				line := strings.TrimSpace(c.head + " " + strings.Join(args, " "))
+				i.readOnly("Argos cannot verify what this command does.", line)
+				i.add(Ask, "unverified", "Argos cannot read what PowerShell, cmd and Windows system tools do. Review the command.", line, c.cwd, line)
 				return nil
 			}
 			return i.files(c)
@@ -1103,6 +1147,9 @@ func (i *inspection) program(c command) error {
 func (i *inspection) argos(c command) {
 	isArgos := func(word string) bool {
 		base := filepath.Base(word)
+		if filepath.Separator == '\\' {
+			base = strings.TrimSuffix(strings.ToLower(base), ".exe")
+		}
 		return base == "argos" || base == "argos.js" || strings.HasPrefix(base, "argos@")
 	}
 	for word, args := c.binary, c.args; ; {
@@ -1264,7 +1311,10 @@ func (i *inspection) secrets(c command) {
 			}
 			arg = value
 		}
-		if n > 0 && n < len(args) && args[n-1] == "--env-file" || strings.ContainsAny(arg, " \n") || strings.HasPrefix(arg, "!") {
+		// Words with spaces are text, unless they are a full path: the homes of
+		// Windows often have the two names of the user.
+		if n > 0 && n < len(args) && args[n-1] == "--env-file" || strings.Contains(arg, "\n") ||
+			strings.Contains(arg, " ") && !filepath.IsAbs(arg) || strings.HasPrefix(arg, "!") {
 			continue
 		}
 		// "HEAD:.env" is a file of a commit.

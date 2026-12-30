@@ -18,6 +18,17 @@ func doctorFile(t *testing.T, file, content string, mode os.FileMode) {
 	}
 }
 
+func stubTool(t *testing.T, name, unix, windows string) string {
+	t.Helper()
+	script := "#!/bin/sh\n" + unix + "\n"
+	if filepath.Separator == '\\' {
+		name += ".cmd"
+		script = "@echo off\r\n" + windows + "\r\n"
+	}
+	doctorFile(t, name, script, 0o700)
+	return name
+}
+
 func TestDoctorChecksProjectWithoutRunningIt(t *testing.T) {
 	project(t, `version = 1
 [verify]
@@ -35,17 +46,18 @@ url_env = "SERVICE"
 	if err := os.Mkdir(".git", 0o700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	t.Setenv("PATH", bin)
 	t.Setenv("SERVICE", "https://unreachable.invalid/private-endpoint")
 	t.Setenv("HOOK", "https://unreachable.invalid/private-hook")
-	doctorFile(t, filepath.Join(bin, "git"), "#!/bin/sh\n[ \"$*\" = --version ] || exit 1\necho 'git version 2.35.0 (Apple Git)'\n", 0o700)
-	doctorFile(t, "node_modules/.bin/souei", "#!/bin/sh\necho ran > ran\n", 0o700)
+	stubTool(t, filepath.Join(bin, "git"), "[ \"$*\" = --version ] || exit 1\necho 'git version 2.35.0 (Apple Git)'",
+		"if not \"%*\"==\"--version\" exit /b 1\r\necho git version 2.35.0.windows.1")
+	stubTool(t, "node_modules/.bin/souei", "echo ran > ran", "echo ran > ran")
 	for _, program := range []string{"notify-send", "claude", "omp", "agy", "opencode"} {
-		doctorFile(t, filepath.Join(bin, program), "#!/bin/sh\necho ran > ran\n", 0o700)
+		stubTool(t, filepath.Join(bin, program), "echo ran > ran", "echo ran > ran")
 	}
 	doctorFile(t, ".agents/hooks.json", `{"personal":{"command":"private-command"}}`, 0o600)
-	doctorFile(t, ".claude/settings.json", `{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"${CLAUDE_PROJECT_DIR}/node_modules/@altvoratech/argos/bin/argos.js","args":["guard"]}]}]}}`, 0o600)
+	doctorFile(t, ".claude/settings.json", `{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"node","args":["${CLAUDE_PROJECT_DIR}/node_modules/@altvoratech/argos/bin/argos.js","guard"]}]}]}}`, 0o600)
 	doctorFile(t, filepath.Join(home, ".omp/agent/extensions/argos.ts"), "// Created by: argos connect omp\npi.on(\"tool_call\", guard);", 0o600)
 	if err := os.Mkdir("sub", 0o700); err != nil {
 		t.Fatal(err)
@@ -58,9 +70,9 @@ url_env = "SERVICE"
 	for _, want := range []string{
 		"node_modules/.bin/souei", "writable ancestor", "claude: on PATH; Argos hook: project", "omp: on PATH; Argos hook: user",
 		"antigravity: on PATH; no Argos hook detected", "opencode: on PATH; no Argos hook detected",
-		"fail open", "OpenCode v2 only",
+		agentLimit("antigravity"), "OpenCode v2 only",
 	} {
-		if !strings.Contains(out, want) {
+		if !strings.Contains(filepath.ToSlash(out), want) {
 			t.Errorf("missing %q in %q", want, out)
 		}
 	}
@@ -75,7 +87,7 @@ func TestDoctorReportsIndependentFailuresWithoutSecrets(t *testing.T) {
 	project(t, "version=1\n[guard]")
 	bin := t.TempDir()
 	t.Setenv("PATH", bin)
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	t.Setenv("DB_ADDRESS", "  ")
 	t.Setenv("ALERT_URL", "private-value")
 	doctorFile(t, "other.toml", `version=1
@@ -108,9 +120,9 @@ to=["b/**"]
 }
 
 func TestDoctorDoesNotRequireUnconfiguredTools(t *testing.T) {
-	project(t, "version=1\n[[disk]]\npath='/'")
+	project(t, "version=1\n[[disk]]\npath='"+filepath.ToSlash(t.TempDir())+"'")
 	t.Setenv("PATH", t.TempDir())
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	// A bare filename must still derive the unnamed project's state directory
 	// from its parent, not from the literal ".".
 	dir, err := os.Getwd()
@@ -122,9 +134,7 @@ func TestDoctorDoesNotRequireUnconfiguredTools(t *testing.T) {
 	if err != nil || strings.Contains(out, "Souei") || !strings.Contains(out, state) {
 		t.Fatalf("%q %v", out, err)
 	}
-	if err := os.Symlink("absent", "broken"); err != nil {
-		t.Fatal(err)
-	}
+	dirLink(t, "absent", "broken")
 	if out, err := output(t, "doctor", "--state", "broken/nested"); err == nil || !strings.Contains(out, "error State") {
 		t.Fatalf("dangling parent link passed: %q %v", out, err)
 	}
@@ -139,13 +149,12 @@ selectors = [":root", ".dark"]
 `)
 	bin := t.TempDir()
 	t.Setenv("PATH", bin)
-	t.Setenv("HOME", t.TempDir())
-	doctorFile(t, filepath.Join(bin, "git"), "#!/bin/sh\necho 'git version 3.0.0'\n", 0o700)
+	setHome(t, t.TempDir())
+	stubTool(t, filepath.Join(bin, "git"), "echo 'git version 3.0.0'", "echo git version 3.0.0")
 	if out, err := output(t, "doctor"); err == nil || !strings.Contains(out, "error Souei") {
 		t.Fatalf("missing dependency not reported: %q %v", out, err)
 	}
-	tool := filepath.Join(bin, "souei")
-	doctorFile(t, tool, "#!/bin/sh\nexit 1\n", 0o700)
+	tool := stubTool(t, filepath.Join(bin, "souei"), "exit 1", "exit /b 1")
 	if out, err := output(t, "doctor"); err != nil || !strings.Contains(out, tool) {
 		t.Fatalf("PATH dependency not found: %q %v", out, err)
 	}
@@ -172,7 +181,7 @@ skills=["db","ui"]
 func TestDoctorRedactsConfigurationErrors(t *testing.T) {
 	project(t, "version=1\n[[disk]]\npath='/'\nevery='private-duration'")
 	t.Setenv("PATH", t.TempDir())
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	out, err := output(t, "doctor")
 	if err == nil || !strings.Contains(out, "error Config") || strings.Contains(out+err.Error(), "private-duration") {
 		t.Fatalf("%q %v", out, err)

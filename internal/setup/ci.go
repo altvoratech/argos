@@ -26,7 +26,7 @@ func PlanCI(plan *Plan, root string, needsSouei bool) (bool, error) {
 		return false, err
 	}
 	if old != nil && !bytes.Equal(old, workflow) {
-		return false, errors.New(CIPath + " already exists and differs; keep it or merge the Argos checks manually")
+		return false, Existing(CIPath + " already exists and differs; keep it or merge the Argos checks manually")
 	}
 	if err := checkCITools(plan, needsSouei); err != nil {
 		return false, err

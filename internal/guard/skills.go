@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/altvoratech/argos/internal/check"
@@ -34,6 +33,9 @@ type requirements []requirement
 func (needs *requirements) collect(root string, settings *config.Skills) func(string, string) []policy.Finding {
 	return func(rel, action string) []policy.Finding {
 		if action == "write" {
+			if filepath.Separator == '\\' {
+				rel = strings.ToLower(rel)
+			}
 			protected := rel == config.FileName || rel == ".claude/settings.json" || rel == ".claude/settings.local.json" ||
 				rel == ".omp" || rel == ".omp/extensions" || rel == ".omp/extensions/argos.ts" || rel == ".claude" ||
 				rel == ".pi" || rel == ".pi/extensions" || rel == ".pi/extensions/argos.ts" ||
@@ -83,10 +85,17 @@ type proof struct {
 type proofs map[string]proof
 
 func proofKey(root, agent, name string) string {
+	// The read event resolves Windows 8.3 names; an edit may use either
+	// spelling for the same project.
+	if filepath.Separator == '\\' {
+		if real, err := filepath.EvalSymlinks(root); err == nil {
+			root = real
+		}
+	}
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(root+"\x00"+agent+"\x00"+name)))
 }
 
-// Hook processes can overlap. Lock the directory, not the file replaced by
+// Hook processes can overlap. Lock a stable handle, not the file replaced by
 // save, so concurrent reads and use limits cannot lose each other's updates.
 func (s Store) withProofs(id string, create bool, update func(proofs) bool) error {
 	if _, err := s.session(id); err != nil {
@@ -98,7 +107,7 @@ func (s Store) withProofs(id string, create bool, update func(proofs) bool) erro
 			return err
 		}
 	}
-	lock, err := os.Open(dir)
+	lock, err := lockProofs(dir)
 	if !create && errors.Is(err, os.ErrNotExist) {
 		update(nil)
 		return nil
@@ -107,9 +116,6 @@ func (s Store) withProofs(id string, create bool, update func(proofs) bool) erro
 		return err
 	}
 	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-		return err
-	}
 	file := filepath.Join(dir, id+".json")
 	all, err := load[proofs](file)
 	if err != nil {

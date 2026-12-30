@@ -1,12 +1,40 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
-import { publishMissing } from "./release.mjs";
+import { publishMissing, releaseFiles } from "./release.mjs";
 
 const binary = { name: "@altvoratech/argos-linux-x64", version: "1.0.0", integrity: "sha512-bin" };
 const main = { name: "@altvoratech/argos", version: "1.0.0", integrity: "sha512-main" };
 const status = (code) => new Response(null, { status: code });
 const published = ({ name, version, integrity }) => Response.json({ name, version, dist: { integrity } });
 const absentVersion = (pkg) => [status(404), Response.json({ name: pkg.name })];
+
+test("the release takes three platform packages, each restricted to its own system", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "argos-release-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const out = join(root, "out");
+  const stage = join(root, "stage");
+  mkdirSync(out);
+  mkdirSync(join(stage, "package"), { recursive: true });
+  const { version, repository, publishConfig } = JSON.parse(readFileSync(new URL("argos/package.json", import.meta.url)));
+  const pack = (name, os, extra) => {
+    writeFileSync(join(stage, "package/package.json"), JSON.stringify({ name, version, repository, publishConfig, os, ...extra }));
+    execFileSync("tar", ["-czf", `../out/${name.slice(1).replace("/", "-")}-${version}.tgz`, "package"], { cwd: stage });
+  };
+  const names = ["linux-x64", "linux-arm64", "win32-x64"].map((target) => `@altvoratech/argos-${target}`);
+  const optionalDependencies = Object.fromEntries(names.map((name) => [name, version]));
+  pack(names[0], ["linux"]);
+  pack(names[1], ["linux"]);
+  pack(names[2], ["win32"]);
+  pack("@altvoratech/argos", ["linux", "win32"], { optionalDependencies });
+  assert.deepEqual((await releaseFiles(out)).map(({ name }) => name), [...names, "@altvoratech/argos"]);
+
+  pack(names[2], ["linux"]);
+  await assert.rejects(releaseFiles(out), /Expected os win32/);
+});
 
 test("resume skips only identical versions and checks the new upload", async () => {
   const responses = [published(binary), ...absentVersion(main), published(main)];

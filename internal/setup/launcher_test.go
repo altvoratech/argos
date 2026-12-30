@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -47,15 +48,20 @@ func TestHookCommandBindsInstalledExecutable(t *testing.T) {
 		t.Fatal("accepted a launcher changed after preview")
 	}
 
+	// Windows runs only names with an extension.
+	exe := ""
+	if runtime.GOOS == "windows" {
+		exe = ".exe"
+	}
 	// An unrelated local package must not shadow a native installation.
-	native := filepath.Join(t.TempDir(), "user's Argos $(echo expanded)")
+	native := filepath.Join(t.TempDir(), "user's Argos $(echo expanded)"+exe)
 	install(native, "native")
 	command, err = hookCommand(New(root), native)
 	if err != nil {
 		t.Fatal(err)
 	}
 	run(command, "native")
-	cached := filepath.Join(root, "_npx/cache/node_modules/argos")
+	cached := filepath.Join(root, "_npx/cache/node_modules/argos"+exe)
 	install(cached, "temporary")
 	if _, err := hookCommand(New(root), cached); err == nil {
 		t.Fatal("bound a Git hook to the npx cache")

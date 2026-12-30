@@ -25,7 +25,7 @@ func (p *Plan) backupFile(file string) (*change, error) {
 	if err != nil {
 		return nil, err
 	}
-	if c.before.info != nil && c.before.info.Mode().Perm()&0o077 != 0 {
+	if c.before.info != nil && !c.before.private {
 		return nil, errors.New("backup must be private to the current user")
 	}
 	return c, nil

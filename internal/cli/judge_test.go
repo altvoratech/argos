@@ -35,8 +35,20 @@ func TestJudgeIsCheckedAgainstTheSession(t *testing.T) {
 	bin := t.TempDir()
 	received := filepath.Join(bin, "input")
 	os.WriteFile(filepath.Join(bin, "answers"), []byte(answers), 0o600)
-	os.WriteFile(filepath.Join(bin, "omp"), []byte("#!/bin/sh\ncat > "+received+"\ncat "+bin+"/answers\n"), 0o700)
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	// Only the fixture may receive this request, even with a real OMP installed.
+	t.Setenv("PATH", bin)
+	stub := func(unix, windows string) {
+		t.Helper()
+		name, script := "omp", "#!/bin/sh\n"+unix+"\n"
+		if filepath.Separator == '\\' {
+			name, script = "omp.cmd", "@echo off\r\n"+windows+"\r\n"
+		}
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stub(`/bin/cat > "${0%/*}/input"`+"\n"+`/bin/cat "${0%/*}/answers"`,
+		`"%SystemRoot%\System32\more.com" > "%~dp0input"`+"\r\n"+`type "%~dp0answers"`)
 
 	out, err := output(t, "judge", "s.jsonl", "--json")
 	var status Status
@@ -65,7 +77,7 @@ func TestJudgeIsCheckedAgainstTheSession(t *testing.T) {
 		t.Error("only the last request is judged, with the earlier ones as context:\n" + out)
 	}
 
-	os.WriteFile(filepath.Join(bin, "omp"), []byte("#!/bin/sh\necho quota >&2; exit 1\n"), 0o700)
+	stub("echo quota >&2; exit 1", "echo quota >&2\r\nexit /b 1")
 	if _, err := output(t, "judge", "s.jsonl"); err == nil || errors.As(err, &status) && string(status) == "ok" || !strings.Contains(err.Error(), "quota") {
 		t.Error("a judge that does not answer is not an approval:", err)
 	}

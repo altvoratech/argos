@@ -400,6 +400,10 @@ func TestSkillExpiryAndMultipleRequirements(t *testing.T) {
 	expectGuard(t, s, Event{Name: "SessionStart", Source: "compact", Session: "one"}, "")
 	multi := edit
 	multi.Tool, multi.Input = "Bash", json.RawMessage(`{"command":"echo x > src/a.ts; echo y > src/b.ts"}`)
+	if filepath.Separator == '\\' {
+		// A shell requires separate approval here. Isolate skill use from it.
+		multi.Tool, multi.Input = "apply_patch", json.RawMessage(`{"input":"*** Add File: src/a.ts\n*** Add File: src/b.ts"}`)
+	}
 	expectGuard(t, s, multi, "")
 	expectGuard(t, s, edit, skillPath)
 	skillFile(t, root, "argos.toml", strings.Replace(skillRules, "enabled = true", "enabled = true\nmax_age = '1ns'", 1))

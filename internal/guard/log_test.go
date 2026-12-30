@@ -4,8 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
+
+	"github.com/altvoratech/argos/internal/privatefile"
 )
 
 const logRules = "version = 1\n[guard.log]\nenabled = true\n"
@@ -26,8 +30,13 @@ func TestLogFollowsSessionProjectNotToolTarget(t *testing.T) {
 		t.Fatal("access to another project must not write there")
 	}
 	file := filepath.Join(root, ".argos/logs/omp/one.jsonl")
-	info, err := os.Stat(file)
-	if err != nil || info.Mode().Perm() != 0o600 {
+	f, err := os.Open(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !privatefile.Private(f, info) {
 		t.Fatalf("expected private log: %v %v", info, err)
 	}
 	data, err := os.ReadFile(file)
@@ -117,8 +126,16 @@ func TestLogCannotRedirectOrChangePolicy(t *testing.T) {
 			var err error
 			switch kind {
 			case "parent link":
-				err = os.Symlink(root, filepath.Join(root, ".argos"))
+				// A junction needs no privilege on Windows.
+				if link := filepath.Join(root, ".argos"); runtime.GOOS == "windows" {
+					err = exec.Command("cmd", "/d", "/c", "mklink", "/J", link, root).Run()
+				} else {
+					err = os.Symlink(root, link)
+				}
 			case "file link":
+				if runtime.GOOS == "windows" {
+					t.Skip("a file symlink needs a privilege on Windows")
+				}
 				err = os.Symlink(victim, file)
 			case "hard link":
 				err = os.Link(victim, file)

@@ -71,6 +71,10 @@ type createScope struct {
 
 func (e Event) isolated() bool { return e.Adapter == "antigravity" || e.Adapter == "opencode" }
 
+// posixShell reports a tool that runs a POSIX shell on Windows too: the Bash
+// tool of Claude Code and Pi uses Git Bash, and Oh My Pi has its own.
+func (e Event) posixShell() bool { return !e.isolated() && strings.EqualFold(e.Tool, "bash") }
+
 // Raw provider IDs are neither filenames nor public audit labels.
 func (e Event) actor() string {
 	return fmt.Sprintf("%.8x", sha256.Sum256([]byte(e.Adapter+"\x00"+e.Session+"\x00"+e.Agent)))
@@ -134,6 +138,13 @@ func handle(ctx context.Context, store Store, event Event, log *sessionLog) (Ans
 	if err != nil {
 		return Answer{}, err
 	}
+	if filepath.Separator == '\\' {
+		for i, grant := range grants {
+			if real, err := filepath.EvalSymlinks(grant.Project); err == nil {
+				grants[i].Project = real
+			}
+		}
+	}
 	if call.ReadOnly, err = store.readOnly(event.Session); err != nil {
 		return Answer{}, err
 	}
@@ -170,6 +181,15 @@ func handle(ctx context.Context, store Store, event Event, log *sessionLog) (Ans
 		}
 		return p, nil
 	}})
+	// Some Windows hosts pass PowerShell or cmd.exe through the same tool
+	// used for Bash. POSIX parsing alone cannot authorize these commands.
+	if filepath.Separator == '\\' && (call.Command != "" && !event.posixShell() || call.Tool == "powershell" || call.Tool == "pwsh" || call.Tool == "cmd") {
+		if call.ReadOnly && (len(found) == 0 || found[0].Outcome != policy.Deny) {
+			found = []policy.Finding{{Rule: "read-only", Outcome: policy.Deny, Reason: "Cannot verify Windows shell effects in read-only mode."}}
+		} else if len(found) == 0 {
+			found = []policy.Finding{{Rule: "unverified", Outcome: policy.Ask, Reason: "Review this Windows shell command before allowing it."}}
+		}
+	}
 	// These hosts can execute arbitrary code or delegate opaque operations.
 	// Never treat the absence of a recognized side effect as authorization.
 	if event.isolated() && (call.Tool == "unknown" || call.Tool == "codemode" || call.Tool == "eval") {
@@ -238,7 +258,7 @@ func creationScope(root string, f policy.Finding, rules []policy.Create) *create
 		if f.Rule != "create/"+rule.Name {
 			continue
 		}
-		folder := filepath.Dir(f.Detail)
+		folder := filepath.ToSlash(filepath.Dir(f.Detail))
 		if !filepath.IsLocal(f.Detail) || filepath.Join(root, f.Detail) != f.Path ||
 			brief(f.Detail) != f.Detail {
 			return nil

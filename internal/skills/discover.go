@@ -76,7 +76,11 @@ func Find(root, name string) (Skill, error) {
 
 func find(project *os.Root, name string) (Skill, error) {
 	for _, dir := range directories {
-		path := dir + "/" + name + "/SKILL.md"
+		path, err := followJunction(project, dir+"/"+name)
+		if err != nil {
+			return Skill{}, err
+		}
+		path += "/SKILL.md"
 		info, err := project.Stat(path)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -118,6 +122,33 @@ func find(project *os.Root, name string) (Skill, error) {
 	return Skill{}, fmt.Errorf("skill %s: %w", name, os.ErrNotExist)
 }
 
+// followJunction returns the folder that a Windows junction points to, relative to the
+// project. os.Root refuses junctions, even those that stay inside, because their targets
+// are absolute; it still refuses a target outside.
+func followJunction(project *os.Root, folder string) (string, error) {
+	info, err := project.Lstat(folder)
+	if err != nil || info.Mode()&os.ModeIrregular == 0 {
+		return folder, nil // Stat reports what is wrong.
+	}
+	target, err := os.Readlink(filepath.Join(project.Name(), folder))
+	if err != nil {
+		return folder, nil // Another kind of reparse point.
+	}
+	root, err := filepath.EvalSymlinks(project.Name())
+	if err != nil {
+		return "", err
+	}
+	// The target keeps the spelling used to create it, such as a short 8.3 name.
+	if real, err := filepath.EvalSymlinks(target); err == nil {
+		target = real
+	}
+	rel, err := filepath.Rel(root, target)
+	if err != nil {
+		return "", fmt.Errorf("%s: not a project skill folder", folder)
+	}
+	return filepath.ToSlash(rel), nil
+}
+
 func validDocument(data []byte, name string) bool {
 	if bytes.Contains(data, []byte("\r\n")) {
 		data = bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
@@ -157,7 +188,8 @@ func List(root string) ([]Skill, error) {
 		}
 		for _, entry := range entries {
 			name := entry.Name()
-			if seen[name] || !config.ValidSkillName(name) || !entry.IsDir() && entry.Type()&os.ModeSymlink == 0 {
+			// A Windows junction is irregular, not a symlink.
+			if seen[name] || !config.ValidSkillName(name) || !entry.IsDir() && entry.Type()&(os.ModeSymlink|os.ModeIrregular) == 0 {
 				continue
 			}
 			skill, err := find(project, name)

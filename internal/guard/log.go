@@ -13,7 +13,6 @@ import (
 
 	"github.com/altvoratech/argos/internal/config"
 	"github.com/altvoratech/argos/internal/policy"
-	"golang.org/x/sys/unix"
 )
 
 // One hook invocation, not a session cache. The policy and logger see the
@@ -139,29 +138,19 @@ func (l sessionLog) record(e Event, answer *Answer, failure error) {
 	}
 }
 
-// Walk relative to open directories. A checkout may contain symlinks, hard
-// links or FIFOs. Do not follow them, block on them or change their modes.
 func appendLog(root, adapter, session string, data []byte) error {
-	dir, err := unix.Open(root, unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_RDONLY, 0)
+	if !filepath.IsLocal(session + ".jsonl") {
+		return fs.ErrPermission
+	}
+	dir, err := openLogDir(root, adapter)
 	if err != nil {
 		return err
 	}
-	defer func() { unix.Close(dir) }()
-	for _, part := range []string{".argos", "logs", adapter} {
-		if err := unix.Mkdirat(dir, part, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-			return err
-		}
-		next, err := unix.Openat(dir, part, unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_RDONLY, 0)
-		if err != nil {
-			return err
-		}
-		unix.Close(dir)
-		dir = next
-	}
+	defer dir.Close()
 	if err := ignoreLogs(dir); err != nil {
 		return err
 	}
-	f, err := logFile(dir, session+".jsonl", unix.O_WRONLY|unix.O_CREAT|unix.O_APPEND)
+	f, err := logFile(dir, session+".jsonl", os.O_WRONLY|os.O_CREATE|os.O_APPEND)
 	if err != nil {
 		return err
 	}
@@ -169,30 +158,17 @@ func appendLog(root, adapter, session string, data []byte) error {
 	return errors.Join(err, f.Close())
 }
 
-func logFile(dir int, name string, flags int) (*os.File, error) {
-	fd, err := unix.Openat(dir, name, flags|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink != 1 || st.Mode&0o077 != 0 || int(st.Uid) != os.Geteuid() {
-		unix.Close(fd)
-		return nil, fs.ErrPermission
-	}
-	return os.NewFile(uintptr(fd), name), nil
-}
-
-func ignoreLogs(dir int) error {
+func ignoreLogs(dir *os.File) error {
 	const ignore = "*\n"
-	f, err := logFile(dir, ".gitignore", unix.O_RDONLY)
+	f, err := logFile(dir, ".gitignore", os.O_RDONLY)
 	if errors.Is(err, fs.ErrNotExist) {
-		f, err = logFile(dir, ".gitignore", unix.O_CREAT|unix.O_EXCL|unix.O_WRONLY)
+		f, err = logFile(dir, ".gitignore", os.O_CREATE|os.O_EXCL|os.O_WRONLY)
 		if err == nil {
 			_, err = f.WriteString(ignore)
 			return errors.Join(err, f.Close())
 		}
 		if errors.Is(err, fs.ErrExist) {
-			f, err = logFile(dir, ".gitignore", unix.O_RDONLY)
+			f, err = logFile(dir, ".gitignore", os.O_RDONLY)
 		}
 	}
 	if err != nil {

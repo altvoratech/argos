@@ -1,0 +1,203 @@
+package guard
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"golang.org/x/sys/windows"
+)
+
+func TestWindowsGuard(t *testing.T) {
+	root := skillProject(t, skillRules+`
+[[guard.deny]]
+name = "private"
+files = ["private/**"]
+on = ["read"]
+`)
+	skillFile(t, root, ".env", "")
+	store := Store{Dir: t.TempDir()}
+	e := Event{Cwd: root, Session: "win", Name: "PreToolUse", Tool: "read"}
+	for path, rule := range map[string]string{
+		`src\demo.go`:                       "",
+		`src\**\*.go`:                       "",
+		`private\*.txt`:                     "deny/private",
+		`.e*`:                               "secret",
+		`\\?\C:\x`:                          "unverified",
+		filepath.Join(root, "sub", ".ENV"):  "secret",
+		filepath.Join(root, "PRIVATE", "a"): "deny/private",
+		`.env:stream`:                       "unverified",
+		`C:local`:                           "unverified",
+		`\\.\NUL`:                           "unverified",
+	} {
+		e.Input, _ = json.Marshal(map[string]string{"path": path})
+		expectGuard(t, store, e, rule)
+	}
+	e.Tool = "write"
+	for path, rule := range map[string]string{
+		`SrC\new.ts`:                "skill/schema",
+		`ARGOS.TOML`:                "self-defense",
+		`.ArGoS\LOGS\omp\one.jsonl`: "self-defense",
+		`.git.\config`:              "unverified",
+	} {
+		e.Input, _ = json.Marshal(map[string]string{"path": path})
+		expectGuard(t, store, e, rule)
+	}
+	e.Tool, e.Input = "shell", json.RawMessage(`{"command":"Get-Date"}`)
+	answer, err := Handle(t.Context(), store, e)
+	if err != nil || answer.Specific == nil || answer.Specific.Decision != "ask" {
+		t.Fatalf("shell requires review: %+v %v", answer.Specific, err)
+	}
+	if _, err := store.prompt(e.Session, "read-only mode"); err != nil {
+		t.Fatal(err)
+	}
+	expectGuard(t, store, e, "read-only")
+}
+
+func TestWindowsGuardAliases(t *testing.T) {
+	root := skillProject(t, skillRules)
+	store := Store{Dir: t.TempDir()}
+	e := Event{Cwd: root, Session: "test", Name: "PreToolUse", Tool: "write"}
+	// A directory junction does not need the symbolic-link privilege.
+	cmd := exec.Command("cmd.exe", "/d", "/c", "mklink", "/J", "alias", "src")
+	cmd.Dir = root
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	e.Input = json.RawMessage(`{"path":"alias/new.ts"}`)
+	expectGuard(t, store, e, "unverified")
+
+	t.Run("short name", func(t *testing.T) {
+		name := filepath.Join(root, "argos.toml")
+		long, err := windows.UTF16PtrFromString(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		buf := make([]uint16, len(name)+1)
+		n, err := windows.GetShortPathName(long, &buf[0], uint32(len(buf)))
+		if err != nil || n >= uint32(len(buf)) {
+			t.Fatalf("short path: size %d, %v", n, err)
+		}
+		short := filepath.Base(windows.UTF16ToString(buf))
+		if strings.EqualFold(short, "argos.toml") {
+			t.Skip("short names disabled on this volume")
+		}
+		e.Input, _ = json.Marshal(map[string]string{"path": short})
+		expectGuard(t, store, e, "self-defense")
+	})
+}
+
+func TestWindowsConsoleAndLauncher(t *testing.T) {
+	t.Setenv("OPENCODE", "1")
+	if !errors.Is(Person("test", "test"), errAgent) {
+		t.Fatal("an agent must not reach the confirmation prompt")
+	}
+	path, err := hookPath("opencode", t.TempDir(), false)
+	if err != nil || !strings.HasPrefix(path, `"file:///`) || strings.Contains(path, `\`) {
+		t.Fatalf("invalid local executable URL: %s %v", path, err)
+	}
+	if _, err := hookPath("antigravity", t.TempDir(), false); err == nil {
+		t.Fatal("cannot install a Unix-only launcher")
+	}
+}
+
+func TestWindowsParentChain(t *testing.T) {
+	// 1 is Argos. Its parents are named after it, up to the last of the table.
+	for name, c := range map[string]struct {
+		all    map[uint32]process
+		starts map[uint32]int64
+		agent  bool
+	}{
+		// Windows Terminal and editors exit and leave the shell behind.
+		"ended parent":   {all: map[uint32]process{1: {"argos", 2}, 2: {"powershell", 3}}},
+		"agent above":    {all: map[uint32]process{1: {"argos", 2}, 2: {"bash", 3}, 3: {"claude", 4}}, agent: true},
+		"reused parent":  {all: map[uint32]process{1: {"argos", 2}, 2: {"powershell", 3}, 3: {"omp", 0}}, starts: map[uint32]int64{1: 30, 2: 20, 3: 25}},
+		"older agent":    {all: map[uint32]process{1: {"argos", 2}, 2: {"powershell", 3}, 3: {"omp", 0}}, starts: map[uint32]int64{1: 30, 2: 20, 3: 10}, agent: true},
+		"parent in loop": {all: map[uint32]process{1: {"argos", 2}, 2: {"powershell", 1}}},
+	} {
+		err := walkParents(1, c.all, func(pid uint32) (int64, bool) {
+			start, ok := c.starts[pid]
+			return start, ok
+		})
+		if errors.Is(err, errAgent) != c.agent || !c.agent && err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestWindowsBashIsAnalyzed(t *testing.T) {
+	root := skillProject(t, "version = 1\n[guard]\n")
+	skillFile(t, root, ".env", "")
+	store := Store{Dir: t.TempDir()}
+	// Git Bash writes C:\dir as /c/dir.
+	bash := func(dir string) string { return "/" + strings.ToLower(dir[:1]) + filepath.ToSlash(dir[2:]) }
+	decide := func(adapter, tool, command, want string) {
+		t.Helper()
+		input, _ := json.Marshal(map[string]string{"command": command})
+		event := Event{Cwd: root, Adapter: adapter, Session: "win", Agent: "main", Name: "PreToolUse", Tool: tool, Input: input}
+		answer, err := Handle(t.Context(), store, event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := ""
+		if answer.Specific != nil {
+			got = answer.Specific.Decision + " " + answer.Specific.Reason
+		}
+		if want == "" && got != "" || !strings.HasPrefix(got, want) {
+			t.Errorf("%s %s %q: want %q, got %q", adapter, tool, command, want, got)
+		}
+	}
+	for _, host := range []struct{ adapter, tool string }{{"", "Bash"}, {"omp", "bash"}, {"pi", "bash"}} {
+		decide(host.adapter, host.tool, "ls src && echo ok > /dev/null 2>&1", "")
+	}
+	for _, command := range []string{`cat "` + filepath.Join(root, ".env") + `"`, "cat " + bash(root) + "/.env"} {
+		decide("", "Bash", command, "deny Argos (secret)")
+	}
+	decide("", "Bash", "echo x > "+bash(os.Getenv("SystemRoot"))+"/argos-test", "ask Argos (outside)")
+	for _, command := range []string{"powershell -c ls", "cmd //c del x", "./build.cmd", `"C:\Program Files\PowerShell\7\pwsh.exe" -c ls`} {
+		decide("", "Bash", command, "ask Argos (unverified)")
+	}
+	// PowerShell reaches these under a tool of any name.
+	decide("opencode", "bash", "ls", "ask Argos (unverified)")
+	decide("", "PowerShell", "ls", "ask Argos (unverified)")
+	if _, err := store.prompt("win", "read-only mode"); err != nil {
+		t.Fatal(err)
+	}
+	decide("", "Bash", "powershell -c ls", "deny Argos (read-only)")
+}
+
+func TestWindowsGlobalNPM(t *testing.T) {
+	prefix := t.TempDir()
+	if globalNPM(prefix) {
+		t.Fatal("accepted a folder without the command of npm")
+	}
+	skillFile(t, prefix, "argos.cmd", `"%_prog%" "%dp0%\node_modules\@altvoratech\argos\bin\argos.js" %*`)
+	if !globalNPM(prefix) {
+		t.Fatal("refused a global installation")
+	}
+	skillFile(t, prefix, "package.json", "{}")
+	if globalNPM(prefix) {
+		t.Fatal("a project dependency must not set up the account")
+	}
+}
+
+func TestWindowsAuditRefusesSharedFile(t *testing.T) {
+	root := t.TempDir()
+	if err := appendLog(root, "omp", "approved", []byte("first\n")); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(root, ".argos/logs/omp/shared.jsonl")
+	if err := os.WriteFile(file, []byte("previous"), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if err := appendLog(root, "omp", "shared", []byte("more")); err == nil {
+		t.Fatal("appended to a file with an inherited ACL")
+	}
+	if data, err := os.ReadFile(file); err != nil || string(data) != "previous" {
+		t.Fatal("modified a shared file")
+	}
+}

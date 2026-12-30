@@ -9,6 +9,9 @@ import (
 	"regexp"
 	"slices"
 	"time"
+
+	"github.com/altvoratech/argos/internal/config"
+	"github.com/altvoratech/argos/internal/privatefile"
 )
 
 // ReadOnlyRule is the name under which a project is closed for changes.
@@ -20,7 +23,7 @@ type Store struct{ Dir string }
 // own has the files that agents cannot change.
 func (s Store) own() []string {
 	own := []string{s.Dir}
-	if dir, err := os.UserConfigDir(); err == nil {
+	if dir, err := config.UserDir(); err == nil {
 		own = append(own, filepath.Join(dir, "argos"))
 	}
 	if home, err := os.UserHomeDir(); err == nil {
@@ -60,7 +63,9 @@ func save(file string, value any) error {
 	if err != nil {
 		return err
 	}
-	_, err = f.Write(b)
+	if err = privatefile.Restrict(f); err == nil {
+		_, err = f.Write(b)
+	}
 	if err = errors.Join(err, f.Close()); err == nil {
 		err = os.Rename(f.Name(), file)
 	}
@@ -100,7 +105,7 @@ type asked struct {
 var identifier = regexp.MustCompile(`^[\w.-]{1,120}$`)
 
 func (s Store) session(id string) (string, error) {
-	if !identifier.MatchString(id) || id[0] == '.' {
+	if !identifier.MatchString(id) || id[0] == '.' || !filepath.IsLocal(id+".json") {
 		return "", fmt.Errorf("invalid session %q", id)
 	}
 	return filepath.Join(s.Dir, "sessions", id+".json"), nil

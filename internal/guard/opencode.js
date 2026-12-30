@@ -7,6 +7,8 @@ import { basename, isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const executable = fileURLToPath(new URL("ARGOS_PATH", import.meta.url));
+// Windows cannot start the npm launcher by itself, so Node does.
+const [program, ...launcher] = executable.endsWith(".js") ? ["node", executable] : [executable];
 const scope = "ARGOS_SCOPE";
 const origin = `Argos [${scope}] (OpenCode)`;
 // The Promise adapter copies hook events, but shares one Location object between
@@ -28,8 +30,8 @@ function record(value) {
 async function guard(actor, hook_event_name, fields) {
 	const payload = JSON.stringify({ ...actor, hook_event_name, ...fields });
 	const stdout = await new Promise((resolve, reject) => {
-		const child = execFile(executable, ["guard", `--scope=${scope}`, "--adapter=opencode"],
-			{ cwd: actor.cwd, timeout: 20_000, killSignal: "SIGKILL", maxBuffer: 64 * 1024 },
+		const child = execFile(program, [...launcher, "guard", `--scope=${scope}`, "--adapter=opencode"],
+			{ cwd: actor.cwd, timeout: 20_000, killSignal: "SIGKILL", maxBuffer: 64 * 1024, windowsHide: true },
 			(error, stdout) => error ? reject(error) : resolve(stdout));
 		child.stdin.on("error", reject).end(payload);
 	}).catch(() => { throw new Error(`${origin}: Could not run argos guard. Check the connection.`); });
@@ -72,7 +74,8 @@ function actor(location, event) {
 function target(cwd, path) {
 	// Machine prefixes, virtual addresses and Argos multi-file/line selectors
 	// cannot be interpreted as literal OpenCode filenames by the guard.
-	requireValue(text(path) && !/^[^/]+:|:\/\/|[;\r\n]|:(?:raw|[-+,0-9]+)$/.test(path),
+	const local = process.platform === "win32" && text(path) ? path.replace(/^[a-z]:(?=[\\/])/i, "") : path;
+	requireValue(text(path) && !/^[^/]+:|:\/\/|[;\r\n]|:(?:raw|[-+,0-9]+)$/.test(local),
 		"Use an unambiguous local path, not a machine address or a selector.");
 	if (path === "~" || path.startsWith("~/")) return resolve(homedir(), "." + path.slice(1));
 	return resolve(cwd, path);

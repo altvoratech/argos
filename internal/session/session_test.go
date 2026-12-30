@@ -96,6 +96,7 @@ func TestWritingCommands(t *testing.T) {
 func TestRequests(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	write := func(name, text string) {
 		file := filepath.Join(home, name)
 		os.MkdirAll(filepath.Dir(file), 0o755)

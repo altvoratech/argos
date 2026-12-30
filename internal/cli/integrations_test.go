@@ -4,21 +4,66 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
 
+// dirLink links a directory. Windows uses a junction, which needs no privilege.
+// A relative target is relative to the folder of the link.
+func dirLink(t *testing.T, target, link string) {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(link), target)
+	}
+	target, err := filepath.Abs(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(os.Getenv("ComSpec"), "/d", "/c", "mklink", "/J", filepath.FromSlash(link), target).CombinedOutput(); err != nil {
+		t.Fatalf("mklink: %v: %s", err, out)
+	}
+}
+
+func setHome(t *testing.T, home string) {
+	t.Helper()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+}
+
 func isolatedHome(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
 	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
 	return home
 }
 
-const selectAllAgents = "y\ny\ny\ny\ny\n"
+func agentAnswers(choices string) string {
+	// Antigravity's shell launcher is unavailable on Windows.
+	if filepath.Separator == '\\' {
+		choices = choices[:3] + choices[4:]
+	}
+	return strings.Join(strings.Split(choices, ""), "\n") + "\n"
+}
+
+var selectAllAgents = agentAnswers("yyyyy")
+
+func supportedAgents() []string {
+	if filepath.Separator == '\\' {
+		return []string{"claude", "omp", "pi", "opencode"}
+	}
+	return []string{"claude", "omp", "pi", "antigravity", "opencode"}
+}
 
 func TestUserSetupRequiresExplicitConsent(t *testing.T) {
 	t.Chdir(t.TempDir())
@@ -42,7 +87,7 @@ func TestUserSetupRequiresExplicitConsent(t *testing.T) {
 	}
 	// An agent not on PATH may be launched by an IDE. Presence is not consent.
 	t.Setenv("PATH", t.TempDir())
-	out := guided(t, "n\ny\nn\nn\nn\ny\n", "setup", "--user")
+	out := guided(t, agentAnswers("nynnn")+"y\n", "setup", "--user")
 	omp := filepath.Join(home, ".omp/agent/extensions/argos.ts")
 	if !strings.Contains(out, "not on PATH") || !strings.Contains(out, omp) || !doctorHook("omp", omp) {
 		t.Fatalf("selected hook not installed: %s", out)
@@ -70,6 +115,13 @@ func TestAgentConnectRequiresPreviewInBothScopes(t *testing.T) {
 		{"antigravity", ".agents/hooks.json", ".gemini/config/hooks.json", "fail open"},
 		{"opencode", ".opencode/plugins/argos.js", "config/opencode/plugins/argos.js", "OpenCode v2 only"},
 	} {
+		if filepath.Separator == '\\' && tc.agent == "antigravity" {
+			if _, err := output(t, "project", "connect", tc.agent); err == nil || !strings.Contains(err.Error(), "unavailable on Windows") {
+				t.Fatalf("expected Windows launcher warning: %v", err)
+			}
+			noSetupFile(t, tc.project)
+			continue
+		}
 		for _, scope := range []string{"project", "user"} {
 			path := tc.project
 			if scope == "user" {
@@ -79,7 +131,7 @@ func TestAgentConnectRequiresPreviewInBothScopes(t *testing.T) {
 				stdin(t, answer)
 				out, err := output(t, scope, "connect", tc.agent)
 				if (err != nil) != (answer == "") || !strings.Contains(out, "Proposed changes:") ||
-					!strings.Contains(out, path) || !strings.Contains(out, tc.warning) {
+					!strings.Contains(filepath.ToSlash(out), filepath.ToSlash(path)) || !strings.Contains(out, tc.warning) {
 					t.Fatalf("%s %s preview: %s %v", scope, tc.agent, out, err)
 				}
 				noSetupFile(t, path)
@@ -161,7 +213,7 @@ func TestAgentScopeSwitchPreservesUserSettings(t *testing.T) {
 	if string(setupFile(t, settings)) != custom {
 		t.Fatal("project setup changed user settings")
 	}
-	for _, agent := range []string{"claude", "omp", "pi", "antigravity", "opencode"} {
+	for _, agent := range supportedAgents() {
 		stdin(t, "y\n")
 		if _, err := output(t, "connect", agent, "--user"); err == nil || !strings.Contains(err.Error(), "project hook") {
 			t.Fatalf("user setup duplicated %s: %v", agent, err)
@@ -180,10 +232,10 @@ func TestAgentScopeSwitchPreservesUserSettings(t *testing.T) {
 	}
 	guided(t, "", "setup", "--user") // no second confirmation or write
 	out = guided(t, "", "setup", "agents")
-	if strings.Count(out, "Skipping project installation") != 5 {
+	if strings.Count(out, "Skipping project installation") != len(supportedAgents()) {
 		t.Fatalf("project setup offered a second installation: %s", out)
 	}
-	for _, agent := range []string{"claude", "omp", "pi", "antigravity", "opencode"} {
+	for _, agent := range supportedAgents() {
 		if _, err := output(t, "connect", agent); err == nil || !strings.Contains(err.Error(), "user hook") {
 			t.Fatalf("project connect duplicated %s: %v", agent, err)
 		}
@@ -215,20 +267,23 @@ func TestConsolidateAgentHooks(t *testing.T) {
 	t.Chdir(root)
 	for _, answer := range []string{"\n\n\n\n\n", selectAllAgents + "\n", selectAllAgents + "q\n"} {
 		guided(t, answer, "setup", "agents")
-		for _, file := range []string{".claude/settings.json", ".omp/extensions/argos.ts", ".pi/extensions/argos.ts", ".agents/hooks.json", ".opencode/plugins/argos.js"} {
+		for _, file := range []string{".claude/settings.json", ".omp/extensions/argos.ts", ".pi/extensions/argos.ts", ".opencode/plugins/argos.js"} {
 			setupFile(t, file)
+		}
+		if filepath.Separator != '\\' {
+			setupFile(t, ".agents/hooks.json")
 		}
 	}
 	guided(t, "", "setup", "--user")
 	out := guided(t, selectAllAgents+"y\n", "setup", "agents")
-	if strings.Count(out, "keep global hook") != 5 || doctorHook("claude", ".claude/settings.json") ||
+	if strings.Count(out, "keep global hook") != len(supportedAgents()) || doctorHook("claude", ".claude/settings.json") ||
 		!bytes.Contains(setupFile(t, ".claude/settings.json"), []byte("Read")) {
 		t.Fatalf("project settings were not consolidated safely: %s", out)
 	}
 	noSetupFile(t, ".omp/extensions/argos.ts")
 	noSetupFile(t, ".pi/extensions/argos.ts")
 	noSetupFile(t, ".opencode/plugins/argos.js")
-	if doctorHook("antigravity", ".agents/hooks.json") || !userHook("antigravity") || !userHook("opencode") ||
+	if doctorHook("antigravity", ".agents/hooks.json") || userHook("antigravity") != (filepath.Separator != '\\') || !userHook("opencode") ||
 		!userHook("claude") || !userHook("omp") || !userHook("pi") || !bytes.Equal(before, setupFile(t, "argos.toml")) {
 		t.Fatal("consolidation changed user hooks or project rules")
 	}
@@ -309,7 +364,7 @@ func TestUpdateUserDoesNotReconnectRemovedAgents(t *testing.T) {
 func TestUpdateProjectPreviewsGuideAndHookTogether(t *testing.T) {
 	newRepo(t, "")
 	home := isolatedHome(t)
-	guided(t, "y\nn\nn\nn\nn\ny\n", "setup", "agents")
+	guided(t, agentAnswers("ynnnn")+"y\n", "setup", "agents")
 	guided(t, "", "skill", "init")
 	const settings = ".claude/settings.json"
 	const guide = ".agents/skills/argos/SKILL.md"

@@ -10,7 +10,10 @@ import (
 	"iter"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
+
+	"github.com/altvoratech/argos/internal/privatefile"
 )
 
 // Plan keeps the inputs to a preview as well as its proposed outputs.
@@ -32,8 +35,9 @@ type change struct {
 }
 
 type snapshot struct {
-	info os.FileInfo
-	data []byte
+	info    os.FileInfo
+	data    []byte
+	private bool
 }
 
 func New(root string) *Plan { return &Plan{root: root} }
@@ -162,7 +166,7 @@ type createdDir struct {
 }
 
 func (p *Plan) parent(rel string, created *[]createdDir) (*os.Root, error) {
-	if !fs.ValidPath(rel) || rel == "." {
+	if !fs.ValidPath(rel) || rel == "." || filepath.ToSlash(rel) != rel || !filepath.IsLocal(rel) {
 		return nil, fmt.Errorf("invalid project file path %q", rel)
 	}
 	info, err := os.Lstat(p.root)
@@ -246,7 +250,7 @@ func read(dir *os.Root, rel string, limit int64) (snapshot, error) {
 	if int64(len(data)) != info.Size() {
 		return snapshot{}, fmt.Errorf("%s changed while reading", rel)
 	}
-	return snapshot{info, data}, nil
+	return snapshot{info: info, data: data, private: privatefile.Private(f, opened)}, nil
 }
 
 func (s snapshot) check(dir *os.Root, rel string) error {
@@ -257,7 +261,7 @@ func (s snapshot) check(dir *os.Root, rel string) error {
 	if err == nil && s.info == nil && now.info == nil {
 		return nil
 	}
-	if os.SameFile(s.info, now.info) && s.info.Mode() == now.info.Mode() && bytes.Equal(s.data, now.data) {
+	if os.SameFile(s.info, now.info) && s.info.Mode() == now.info.Mode() && s.private == now.private && bytes.Equal(s.data, now.data) {
 		return nil
 	}
 	return fmt.Errorf("%s changed during setup", rel)
@@ -293,7 +297,12 @@ func (s *staged) stage(mask os.FileMode) error {
 		return err
 	}
 	s.temp = temp
-	_, err = f.Write(s.after)
+	if mask == 0o077 || s.before.private {
+		err = privatefile.Restrict(f)
+	}
+	if err == nil {
+		_, err = f.Write(s.after)
+	}
 	if err == nil && s.before.info != nil {
 		err = f.Chmod(s.before.info.Mode())
 	} else if err == nil && s.restoreMode != nil {
@@ -302,11 +311,14 @@ func (s *staged) stage(mask os.FileMode) error {
 	if err == nil {
 		s.written.info, err = f.Stat()
 		s.written.data = s.after
+		if err == nil {
+			s.written.private = privatefile.Private(f, s.written.info)
+		}
 	}
 	if err = errors.Join(err, f.Close()); err != nil {
 		return err
 	}
-	if s.executable && s.written.info.Mode()&0o500 != 0o500 {
+	if s.executable && filepath.Separator != '\\' && s.written.info.Mode()&0o500 != 0o500 {
 		return errors.New("file creation mask prevents reading or executing the hook")
 	}
 	return nil

@@ -201,7 +201,7 @@ func runInit(flags *flag.FlagSet, args []string) error {
 		}
 		return s.apply(nil)
 	}
-	dir, err := os.UserConfigDir()
+	dir, err := config.UserDir()
 	if err != nil {
 		return err
 	}
@@ -216,11 +216,16 @@ func runInit(flags *flag.FlagSet, args []string) error {
 	if err != nil {
 		return err
 	}
-	_, err = f.WriteString(monitoringTemplate)
+	template := monitoringTemplate
+	if filepath.Separator == '\\' {
+		volume := filepath.ToSlash(filepath.VolumeName(dir))
+		template = strings.Replace(template, `path = "/"`, `path = "`+volume+`/"`, 1)
+	}
+	_, err = f.WriteString(template)
 	if err := errors.Join(err, f.Close()); err != nil {
 		return err
 	}
-	fmt.Printf("Created %s. Check the root disk with: argos check --config %q\n", file, file)
+	fmt.Printf("Created %s. Check the root disk with: argos check --config %q\n", file, filepath.ToSlash(file))
 	return nil
 }
 

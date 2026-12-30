@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/altvoratech/argos/internal/check"
@@ -233,7 +232,7 @@ func doctor(flags *flag.FlagSet, args []string, projectOnly bool) error {
 }
 
 func userMonitoringConfig() string {
-	dir, err := os.UserConfigDir()
+	dir, err := config.UserDir()
 	if err != nil {
 		return ""
 	}
@@ -336,8 +335,7 @@ func writableParent(dir string) (string, bool) {
 		if err == nil && info.Mode()&os.ModeSymlink != 0 {
 			info, err = os.Stat(dir) // A dangling link is not a creatable directory.
 		}
-		const writeAndSearch = 3
-		return dir, err == nil && info.IsDir() && syscall.Access(dir, writeAndSearch) == nil
+		return dir, err == nil && info.IsDir() && writableDirectory(dir)
 	}
 }
 

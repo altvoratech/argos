@@ -10,7 +10,7 @@
   "repository": { "type": "git", "url": "git+https://github.com/altvoratech/argos.git", "directory": "npm/argos" },
   "bin": { "argos": "bin/argos.js" },
   "files": ["bin"],
-  "os": ["linux"],
+  "os": ["linux", "win32"],
   "cpu": ["x64", "arm64"],
   "engines": { "node": ">=18" },
   "publishConfig": { "access": "public" }

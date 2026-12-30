@@ -12,7 +12,8 @@ export async function registry(dir) {
   const manifests = new Map();
   for (const name of readdirSync(dir).filter((name) => name.endsWith(".tgz"))) {
     const file = join(dir, name);
-    const pkg = JSON.parse(execFileSync("tar", ["-xzOf", file, "package/package.json"]));
+    // A relative name: GNU tar reads the colon of a Windows drive as a remote host.
+    const pkg = JSON.parse(execFileSync("tar", ["-xzOf", name, "package/package.json"], { cwd: dir }));
     const hash = createHash("sha512");
     for await (const chunk of createReadStream(file)) hash.update(chunk);
     files.set(`/${name}`, file);

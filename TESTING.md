@@ -8,6 +8,12 @@ sh scripts/check.sh .
 
 On Linux, this checks formatting, runs `go vet` and runs all tests with the race detector. It needs Go 1.26, a C compiler for the race detector, and Git 2.35 or newer.
 
+## Windows x64
+
+Use PowerShell, Git for Windows 2.35+, Go 1.26+ and a MinGW-w64 C compiler compatible with Go's race detector. Run `.\scripts\windows.ps1` from the checkout. It checks formatting and `go vet`, runs all tests with `-race` in a temporary profile, builds `dist\argos.exe` and checks the executable in a disposable repository. It writes `dist\argos-windows-x64.zip` with the license and [Windows guide](docs/windows.md), plus a `.sha256` file alongside the ZIP. The Windows CI job runs this script and `node --test scripts/opencode.test.mjs` with Node 24. Tests of file symlinks, POSIX permissions and `/bin/sh` skip themselves on Windows and run in Linux CI. Directory links are tested with junctions.
+
+The Windows tests exercise the chain of parent processes, Git Bash commands and paths, a global npm installation, drive paths, mixed case, protected files, private ACLs, shell review, command timeouts, concurrent skill use, watcher exclusion, Git commits and pushes. Use a temporary profile for manual tests: set `USERPROFILE`, `HOME`, `XDG_CONFIG_HOME` and `XDG_STATE_HOME` in a separate PowerShell process. Run `init --user`, `validate` and `check --json` outside Git. Confirm the drive matches the configuration location. In a disposable checkout, verify an empty `.env` read is denied. Test interactive consent outside an agent, using a real console.
+
 ## What stops a mistake
 
 | When | What runs |
@@ -145,7 +151,7 @@ For a live check, create a disposable Git project with `argos init --skill`, con
 
 ### npm packages
 
-Use Node.js 24, npm, Go, Git, `tar` and `diff`. Run these commands in your own terminal or CI. Start with fresh output directories if a previous build included macOS artifacts. Use `linux-arm64` in the last command on ARM64. A connected agent can refuse to launch the smoke script because its test cases mention `.env` and `node_modules`. Such a refusal does not mean the tests ran. Do not disable protection to run them.
+Use Node.js 24, npm, Go, Git and `tar`. Run these commands in your own terminal or CI. Start with fresh output directories if a previous build included macOS artifacts. Use `linux-arm64` in the last command on ARM64. A connected agent can refuse to launch the smoke script because its test cases mention `.env` and `node_modules`. Such a refusal does not mean the tests ran. Do not disable protection to run them.
 
 ```sh
 go mod verify
@@ -157,18 +163,20 @@ node npm/release.mjs dist
 node npm/smoke.mjs dist linux-x64
 ```
 
-These commands do not publish. The packer checks the target, executable permissions, licenses, README links and extracted contents. `release.mjs dist` checks the launcher and both Linux manifests and prints SHA-512 digests. The smoke test serves the tarballs on loopback with an empty npm cache, installs **only the main package** as a dev dependency and repeats from the lockfile. It exercises npm scripts, project and user hooks, exit codes, signals, a staged secret, a temporary global install, scoped npx, missing optional dependencies and production installs. It removes its temporary home afterwards.
+On Windows, pack into a fresh folder and end with `node npm/smoke.mjs <folder> win32-x64`. It installs from the tarballs as a dev dependency and globally, and checks exit codes, a staged secret, a denied `.env` read and a missing optional dependency.
 
-CI tests Linux x64 and arm64 with Node.js 24, plus Linux x64 with Node.js 18. On Node 24 the smoke test also connects a native Argos binary in a checkout with no `package.json` or `node_modules`. The extension must refuse a secret read with an empty `PATH`, not merely fail to launch. Use a real agent session to check its loader and prompts; the smoke test exercises the generated commands and the extension's tool handler, not those applications.
+These commands do not publish. The packer checks the target, executable permissions, licenses, README links and extracted contents. `release.mjs dist` checks the launcher and the three platform manifests and prints SHA-512 digests. The smoke test serves the tarballs on loopback with an empty npm cache, installs **only the main package** as a dev dependency and repeats from the lockfile. It exercises npm scripts, project and user hooks, exit codes, signals, a staged secret, a temporary global install, scoped npx, missing optional dependencies and production installs. It removes its temporary home afterwards.
 
-Before publishing, check the manifest inside each of the three tarballs for the same author and profile URL. The launcher's packaged README should link to the creator, Altvoratech and Souei without relying on relative paths.
+CI tests Linux x64 and arm64 and Windows x64 with Node.js 24, plus Linux x64 with Node.js 18. On Node 24 the smoke test also connects a native Argos binary in a checkout with no `package.json` or `node_modules`. The extension must refuse a secret read with an empty `PATH`, not merely fail to launch. Use a real agent session to check its loader and prompts; the smoke test exercises the generated commands and the extension's tool handler, not those applications.
+
+Before publishing, check the manifest inside each of the four tarballs for the same author and profile URL. The launcher's packaged README should link to the creator, Altvoratech and Souei without relying on relative paths.
 
 ### Releasing to npm
 
 Only the owner authorizes publication. Do not push a `v*` tag as a test.
 
 1. Make `altvoratech/argos` public, restrict release tags and configure the GitHub `npm` environment to require the owner's review. The workflow alone cannot enforce the reviewer list.
-2. Confirm ownership of `@altvoratech/argos`, `@altvoratech/argos-linux-x64` and `@altvoratech/argos-linux-arm64`. The workflow refuses unregistered names. For a first release the owner can use [staged publishing](https://docs.npmjs.com/staged-publishing/) with a separate prerelease to register each name. **Even staging creates a public `0.0.0-stage` placeholder for a new package.** Do not approve the bootstrap prerelease.
+2. Confirm ownership of `@altvoratech/argos`, `@altvoratech/argos-linux-x64`, `@altvoratech/argos-linux-arm64` and `@altvoratech/argos-win32-x64`. The workflow refuses unregistered names. For a first release the owner can use [staged publishing](https://docs.npmjs.com/staged-publishing/) with a separate prerelease to register each name. **Even staging creates a public `0.0.0-stage` placeholder for a new package.** Do not approve the bootstrap prerelease.
 3. Configure [trusted publishing](https://docs.npmjs.com/trusted-publishers/) for each package: GitHub Actions, `altvoratech/argos`, `release.yml`, environment `npm`, direct publishing enabled. Require 2FA, disallow write tokens and schedule the first OIDC publication within two days of configuration.
 4. Finalize the version in `npm/argos/package.json` and date the release in `CHANGELOG.md`. Only after owner confirmation, tag that commit on `main` with `v` followed by the exact version. The tag reruns CI, including Postgres, Souei, module and vulnerability checks and the Linux package matrix.
 5. Review the tested artifacts before approving the environment. Release verifies existing versions by integrity, publishes binaries before the launcher with provenance, then tests a public installation without publishing credentials. npm can take several minutes to show an accepted package; Release waits up to 10 minutes for each one. For an interrupted run, wait until the accepted version is visible, then re-run the failed jobs to reuse the same artifacts. An integrity mismatch must stop the release; never overwrite or silently skip a different package.

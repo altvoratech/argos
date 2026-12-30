@@ -4,6 +4,7 @@ package glob
 import (
 	"fmt"
 	"io/fs"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -28,16 +29,22 @@ func foreign(p string) bool {
 // folder and ** crosses them. A pattern without a slash matches the name in any folder. A
 // folder such as [slug], of a Next.js route, is taken as it is.
 func Compile(patterns []string) (Set, error) {
-	return compile(patterns, false)
+	return compile(patterns, false, false)
 }
 
 // CompileWithRoot also accepts ./ to anchor a name at the repository root.
 // Patterns must use clean paths without parent directory components.
 func CompileWithRoot(patterns []string) (Set, error) {
-	return compile(patterns, true)
+	return compile(patterns, true, false)
 }
 
-func compile(patterns []string, allowRoot bool) (Set, error) {
+// CompileLocal matches agent targets using Windows case folding. Git tree
+// rules still compare the original byte spelling on every platform.
+func CompileLocal(patterns []string, allowRoot bool) (Set, error) {
+	return compile(patterns, allowRoot, filepath.Separator == '\\')
+}
+
+func compile(patterns []string, allowRoot, fold bool) (Set, error) {
 	set := make(Set, len(patterns))
 	for i, p := range patterns {
 		rooted := false
@@ -52,6 +59,9 @@ func compile(patterns []string, allowRoot bool) (Set, error) {
 			p = "**/" + p
 		}
 		var re strings.Builder
+		if fold {
+			re.WriteString("(?i)")
+		}
 		re.WriteString("^")
 		for len(p) > 0 {
 			switch {

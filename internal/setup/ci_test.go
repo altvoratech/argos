@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -132,7 +133,16 @@ func TestCIWorkflowChecksEveryCommit(t *testing.T) {
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(binary, filepath.Join(bin, "argos.js")); err != nil {
+	// Windows needs a privilege to link, so it runs a copy of the test binary.
+	if runtime.GOOS == "windows" {
+		program, err := os.ReadFile(binary)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(bin, "argos.js"), program, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	} else if err := os.Symlink(binary, filepath.Join(bin, "argos.js")); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
@@ -151,7 +161,16 @@ func TestCIWorkflowChecksEveryCommit(t *testing.T) {
 	secret := "ghp_" + "ab1defGh7jklMn2pqrStuv8xyzO1234567z9"
 	check := func(event, branch, base, want string) {
 		t.Helper()
-		cmd := exec.Command("bash", "-e", "-c", script)
+		shell := "bash"
+		if runtime.GOOS == "windows" {
+			// The bash on PATH may be the launcher of WSL, not the one of Git.
+			out, err := exec.Command("git", "--exec-path").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			shell = filepath.Join(strings.TrimSpace(string(out)), "..", "..", "..", "bin", "bash.exe")
+		}
+		cmd := exec.Command(shell, "-e", "-c", script)
 		cmd.Dir = root
 		cmd.Env = append(os.Environ(), "GITHUB_EVENT_NAME="+event, "GITHUB_REF=refs/heads/"+branch,
 			"DEFAULT_BRANCH=trunk", "BASE="+base, fmt.Sprintf("CREATED=%t", base == zero), "GORACE=atexit_sleep_ms=0")

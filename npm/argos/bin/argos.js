@@ -4,9 +4,10 @@
 const { spawn } = require("node:child_process");
 
 const target = `${process.platform}-${process.arch}`;
+const windows = process.platform === "win32";
 let binary;
 try {
-  binary = require.resolve(`@altvoratech/argos-${target}/bin/argos`);
+  binary = require.resolve(`@altvoratech/argos-${target}/bin/argos${windows ? ".exe" : ""}`);
 } catch {
   console.error(
     `argos: no binary installed for ${target}.\n` +
@@ -16,9 +17,11 @@ try {
 }
 
 // A supervisor may signal only this process. Let watch release its lock first.
+// Windows already delivers Ctrl+C to the child, and child.kill would end it
+// abruptly there: only stay alive until it exits.
 const child = spawn(binary, process.argv.slice(2), { stdio: "inherit" });
-const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
-const forward = (signal) => child.kill(signal);
+const signals = ["SIGINT", "SIGTERM", "SIGHUP", ...(windows ? ["SIGBREAK"] : [])];
+const forward = windows ? () => {} : (signal) => child.kill(signal);
 for (const signal of signals) process.on(signal, forward);
 child.on("error", (error) => {
   console.error(`argos: cannot run the ${target} binary (${error.code})`);

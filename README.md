@@ -62,6 +62,8 @@ The built-in `verify` checks never edit or stage files. Review `[[verify.command
 
 ## Installation
 
+**Windows x64 (preview):** the same npm commands work from the release after 0.2.0. For 0.2.0, or unreleased changes, use the [native PowerShell build](#windows-x64).
+
 For unreleased changes, [build from source](#build-from-source). For a published version, install the CLI with npm. **Installing the CLI does not connect agents or change Git hooks.**
 
 ```sh
@@ -78,7 +80,7 @@ npm install --save-dev @altvoratech/argos
 ./node_modules/.bin/argos --version
 ```
 
-Install only `@altvoratech/argos`. On **Linux x64 and arm64**, npm selects the matching binary (`@altvoratech/argos-linux-x64` or `@altvoratech/argos-linux-arm64`). Keep optional dependencies enabled. The launcher requires Node.js 18+ and repository checks need Git 2.35+.
+Install only `@altvoratech/argos`. On **Linux x64 and arm64** and **Windows x64**, npm selects the matching binary (`@altvoratech/argos-linux-x64`, `@altvoratech/argos-linux-arm64` or `@altvoratech/argos-win32-x64`). Keep optional dependencies enabled. The launcher requires Node.js 18+ and repository checks need Git 2.35+.
 
 To try the CLI once: `npx @altvoratech/argos --version`. The unscoped npm package `argos` is unrelated. Before removing the CLI, disconnect its [agent integrations](docs/usage.md#agent-integrations) and Git hooks.
 
@@ -95,6 +97,18 @@ go build -o "$HOME/.local/bin/argos" ./cmd/argos
 ```
 
 The `git config` step enables this repository's own Git checks. It does not affect your other projects. Make sure `$HOME/.local/bin` is on your `PATH`. [TESTING.md](TESTING.md) explains each check.
+
+### Windows x64
+
+With Go 1.26+ and Git for Windows 2.35+ installed, run these commands from the source checkout in PowerShell:
+
+```powershell
+go build -trimpath -o dist/argos.exe ./cmd/argos
+.\dist\argos.exe --version
+.\dist\argos.exe doctor --user
+```
+
+The [Windows guide](docs/windows.md) covers installation, paths and agent limitations. To run the Windows checks and create a portable ZIP, see [Testing](TESTING.md#windows-x64).
 
 ## Getting started
 

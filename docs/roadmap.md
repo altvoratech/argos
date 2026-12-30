@@ -30,7 +30,7 @@ See [Testing](../TESTING.md) for procedures. After field tests, decide whether s
 
 The [monitoring and session packages](architecture.md#future-implementations) already ship with Argos. Expanding those tools and adding the platforms and integrations below will wait until the project checks above are validated.
 
-- **macOS support:** resume CI and npm distribution after validating Git root detection, scoped approvals and skill reads on macOS. Current releases target Linux x64 and arm64 only.
+- **macOS support:** resume CI and npm distribution after validating Git root detection, scoped approvals and skill reads on macOS. Releases target Linux x64 and arm64, and Windows x64 as a preview.
 
 - **Infrastructure monitoring:** disk and writer tracking, HTTP, Postgres, queues, episodes and notifications. Ideas include Postgres state for containers, waiting jobs, expired leases, schema readiness, Prometheus and custom SQL.
 - **Session analysis and AI review:** context and cost analysis, request history, model-based review of skill use, suggested rules and model comparisons. A model cannot grant permissions.

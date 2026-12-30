@@ -19,12 +19,19 @@ const tmp = mkdtempSync(join(tmpdir(), "argos-"));
 const app = join(tmp, "app with spaces");
 const deep = join(app, "src", "deep");
 const state = join(tmp, "state");
+const windows = process.platform === "win32";
 const env = {
-  PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: tmp, XDG_STATE_HOME: state, XDG_CONFIG_HOME: join(tmp, "config"),
+  // Windows cannot start programs from a bare environment; keep it and replace the homes.
+  ...(windows ? { ...process.env, USERPROFILE: tmp, APPDATA: join(tmp, "appdata"), LOCALAPPDATA: join(tmp, "localappdata") }
+    : { PATH: `${dirname(process.execPath)}:/usr/bin:/bin` }),
+  HOME: tmp, XDG_STATE_HOME: state, XDG_CONFIG_HOME: join(tmp, "config"),
   npm_config_registry: local?.url ?? "https://registry.npmjs.org/", npm_config_cache: join(tmp, "cache"),
   npm_config_audit: "false", npm_config_fund: "false", npm_config_ignore_scripts: "true",
 };
-const npm = async (cwd, ...args) => (await promisify(execFile)("npm", args, { cwd, env })).stdout.trim();
+// npm is a .cmd file on Windows, which needs a shell; run its script with Node instead.
+const [npmFile, ...npmArgs] = windows
+  ? [process.execPath, join(dirname(process.execPath), "node_modules/npm/bin/npm-cli.js")] : ["npm"];
+const npm = async (cwd, ...args) => (await promisify(execFile)(npmFile, [...npmArgs, ...args], { cwd, env })).stdout.trim();
 const command = join(app, "node_modules/.bin/argos");
 const config = (text) => writeFileSync(join(app, "argos.toml"), `version = 1\n${text}\n`);
 function run(status, ...args) {
@@ -34,6 +41,67 @@ function run(status, ...args) {
 }
 
 try {
+  await (windows ? smokeWindows() : smokeUnix());
+} finally {
+  local?.close();
+  rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
+}
+
+async function smokeWindows() {
+  mkdirSync(deep, { recursive: true });
+  const manifest = join(app, "package.json");
+  writeFileSync(manifest, JSON.stringify({ name: "app", private: true, scripts: { argos: "argos" } }));
+  const git = (...args) => execFileSync("git", args, { cwd: app, env });
+  git("init", "-q");
+  await npm(app, "install", "--save-dev", "--save-exact", spec);
+  assert.deepEqual(JSON.parse(readFileSync(manifest)).devDependencies, { [name]: version });
+  assert.equal(await npm(app, "run", "--silent", "argos", "--", "--version"), expected);
+  await npm(app, "ci");
+  assert.ok(existsSync(join(app, "node_modules", `${name}-${target}`, "bin/argos.exe")));
+  // Go through the .cmd shim npm creates, as a terminal would. Arguments are plain words.
+  const shim = (file, args, input = "", cwd = deep) =>
+    spawnSync([`"${file}"`, ...args].join(" "), { cwd, env, input, encoding: "utf8", shell: true });
+  const run = (status, args, input) => {
+    const r = shim(`${command}.cmd`, args, input);
+    assert.equal(r.status, status, `${args.join(" ")}: ${r.error ?? r.stderr}\n${r.stdout}`);
+    return r;
+  };
+  assert.equal(run(0, ["--version"]).stdout.trim(), expected);
+  console.log("Local devDependency and clean install:", expected, target);
+
+  config('[[http]]\nurl = "http://127.0.0.1:1/"\nattempts = 1');
+  assert.match(run(2, ["check"]).stdout, /critical/);
+  assert.match(run(3, ["nonexistent"]).stderr, /unknown command/);
+  config("[verify]");
+  writeFileSync(join(app, ".gitignore"), "node_modules\n");
+  git("add", ".");
+  assert.match(run(0, ["verify"]).stdout, /verified/);
+  writeFileSync(join(app, ".env"), "KEY=1\n");
+  git("add", ".");
+  assert.match(run(2, ["verify"]).stdout, /secrets\/file-name/);
+  console.log("Exit codes and staged secret passed");
+
+  const read = (file) => run(0, ["guard", "--scope=project"], JSON.stringify({
+    hook_event_name: "PreToolUse", session_id: "smoke", cwd: deep, tool_name: "Read", tool_input: { file_path: file },
+  })).stdout;
+  const answer = JSON.parse(read(join(app, ".env"))).hookSpecificOutput;
+  assert.equal(answer.permissionDecision, "deny");
+  assert.match(answer.permissionDecisionReason, /^Argos \[project\] \(secret\)/);
+  assert.doesNotMatch(read(manifest), /"(deny|ask)"/);
+  console.log("Guard refused a secret read");
+
+  const prefix = join(tmp, "global prefix");
+  await npm(tmp, "install", "--global", "--prefix", prefix, spec);
+  const global = shim(join(prefix, "argos.cmd"), ["--version"], "", tmp);
+  assert.equal(global.stdout.trim(), expected, global.stderr);
+  console.log("Global installation passed");
+
+  await npm(app, "ci", "--omit=optional");
+  assert.match(run(3, ["check"]).stderr, /--omit=optional/);
+  console.log("Missing optional binary passed");
+}
+
+async function smokeUnix() {
   mkdirSync(deep, { recursive: true });
   const manifest = join(app, "package.json");
   writeFileSync(manifest, JSON.stringify({ name: "app", private: true, type: "module", scripts: { argos: "argos" } }));
@@ -278,9 +346,6 @@ try {
   await npm(app, "ci", "--omit=dev");
   assert.ok(!existsSync(command), "production install must omit Argos");
   console.log("Unavailable binary and production install passed");
-} finally {
-  local?.close();
-  rmSync(tmp, { recursive: true, force: true });
 }
 
 async function stopWatcher(signal) {

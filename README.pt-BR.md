@@ -62,6 +62,8 @@ As verificações nativas do `verify` nunca editam arquivos nem os adicionam ao 
 
 ## Instalação
 
+**Windows x64 (prévia):** os mesmos comandos do npm funcionam a partir da versão seguinte à 0.2.0. Na 0.2.0, ou para mudanças não publicadas, use a [compilação nativa pelo PowerShell](#windows-x64).
+
 Para testar mudanças ainda não publicadas, [compile o código](#compilar-do-código). Para uma versão publicada, instale a CLI pelo npm. **Instalar a CLI não conecta agentes nem altera os hooks do Git.**
 
 ```sh
@@ -78,7 +80,7 @@ npm install --save-dev @altvoratech/argos
 ./node_modules/.bin/argos --version
 ```
 
-Instale apenas `@altvoratech/argos`. No **Linux x64 e arm64**, o npm seleciona o binário correspondente (`@altvoratech/argos-linux-x64` ou `@altvoratech/argos-linux-arm64`). Mantenha as dependências opcionais habilitadas. O inicializador requer Node.js 18+ e as verificações do repositório precisam do Git 2.35+.
+Instale apenas `@altvoratech/argos`. No **Linux x64 e arm64** e no **Windows x64**, o npm seleciona o binário correspondente (`@altvoratech/argos-linux-x64`, `@altvoratech/argos-linux-arm64` ou `@altvoratech/argos-win32-x64`). Mantenha as dependências opcionais habilitadas. O inicializador requer Node.js 18+ e as verificações do repositório precisam do Git 2.35+.
 
 Para experimentar a CLI uma vez: `npx @altvoratech/argos --version`. O pacote npm `argos`, sem o escopo, é de outro projeto. Antes de remover a CLI, desconecte as [integrações de agentes](docs/usage.md#agent-integrations) e os hooks do Git.
 
@@ -95,6 +97,18 @@ go build -o "$HOME/.local/bin/argos" ./cmd/argos
 ```
 
 O passo `git config` ativa as verificações do Git apenas neste repositório. Ele não afeta seus outros projetos. Confira se `$HOME/.local/bin` está no `PATH`. O [TESTING.md](TESTING.md), em inglês, explica cada checagem.
+
+### Windows x64
+
+Com Go 1.26+ e Git for Windows 2.35+ instalados, abra o PowerShell na pasta do código e rode:
+
+```powershell
+go build -trimpath -o dist/argos.exe ./cmd/argos
+.\dist\argos.exe --version
+.\dist\argos.exe doctor --user
+```
+
+O [guia do Windows](docs/windows.md) explica a instalação, os caminhos e os limites das integrações com agentes. Para rodar os testes do Windows e criar um ZIP portátil, veja [Testes](TESTING.md#windows-x64).
 
 ## Primeiros passos
 

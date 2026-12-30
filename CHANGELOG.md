@@ -4,6 +4,27 @@ Changes that affect people who use Argos. The format follows [Keep a Changelog](
 
 ## [Unreleased]
 
+### Added
+
+- Native Windows x64 preview with a portable ZIP build, Git for Windows hooks and command timeouts, disk monitoring, private audit files and console confirmations. The Antigravity launcher remains Unix-only.
+- npm installs Argos on Windows x64 through `@altvoratech/argos-win32-x64`, globally or as a project dependency. `argos user setup` accepts a global npm installation there.
+- On Windows, the guard checks the commands of the Bash tool of Claude Code, Oh My Pi and Pi like on Linux, including `C:\...` in quotes and `/c/...` paths. It asks before they start PowerShell, cmd, WSL, batch files or Windows system tools. Commands of OpenCode and of PowerShell tools are still reviewed one by one.
+
+### Changed
+
+- Project npm installations connect Claude Code through `node`, on every system. `argos update` moves older hooks. Refresh the Oh My Pi, Pi and OpenCode extensions with `argos update` or `argos user update`.
+- Guided setup leaves existing Git hooks and an existing workflow as they are, and applies the other choices instead of stopping.
+- A refusal to give permissions now names the variable or the process that looks like an agent. `argos doctor` no longer shows a fixed OpenCode version.
+
+### Fixed
+
+- On Windows, a terminal whose parent process had ended, as in Windows Terminal or Zed, was taken for an agent.
+- On Windows, a skill folder that is a junction inside the project no longer breaks the list of skills.
+- The Oh My Pi, Pi and OpenCode hooks run Argos without a console window on Windows.
+- On Windows, searching files with a pattern such as `src/**/*.go` was refused as unverified.
+- A search whose pattern matches a secret in its folder, such as `.e*`, was not refused.
+- A command that reads a secret under a full path with spaces, such as `cp "/home/a user/.ssh/id_ed25519" x`, was not refused.
+
 ## [0.2.0] - 2026-12-28
 
 ### Added

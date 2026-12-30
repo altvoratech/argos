@@ -3,7 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, readdirSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
@@ -12,10 +12,10 @@ const registry = "https://registry.npmjs.org";
 const main = "@altvoratech/argos";
 const { version } = JSON.parse(readFileSync(new URL("argos/package.json", import.meta.url), "utf8"));
 
-async function releaseFiles(directory) {
+export async function releaseFiles(directory) {
   const targets = JSON.parse(readFileSync(new URL("targets.json", import.meta.url), "utf8"));
-  if (!isDeepStrictEqual(targets, ["linux-x64", "linux-arm64"])) {
-    throw new Error("Expected Linux x64 and arm64 release targets");
+  if (!isDeepStrictEqual(targets, ["linux-x64", "linux-arm64", "win32-x64"])) {
+    throw new Error("Expected Linux x64 and arm64 and Windows x64 release targets");
   }
   const binaries = targets.map((target) => `${main}-${target}`);
   const dependencies = Object.fromEntries(binaries.map((name) => [name, version]));
@@ -27,15 +27,17 @@ async function releaseFiles(directory) {
     const filename = `${name.slice(1).replace("/", "-")}-${version}.tgz`;
     if (!files.some((f) => f.isFile() && f.name === filename)) throw new Error(`Missing release file: ${filename}`);
     const file = resolve(directory, filename);
-    const manifest = JSON.parse(execFileSync("tar", ["-xzOf", file, "package/package.json"], { encoding: "utf8" }));
+    // A relative name: GNU tar reads the colon of a Windows drive as a remote host.
+    const manifest = JSON.parse(execFileSync("tar", ["-xzOf", filename, "package/package.json"], { cwd: dirname(file), encoding: "utf8" }));
     if (manifest.name !== name || manifest.version !== version) throw new Error(`Wrong name or version in ${filename}`);
     if (manifest.repository?.url !== "git+https://github.com/altvoratech/argos.git" ||
         !isDeepStrictEqual(manifest.publishConfig, { access: "public" })) {
       throw new Error(`Unexpected repository or publishing settings in ${filename}`);
     }
-    if (!isDeepStrictEqual(manifest.os, ["linux"])) throw new Error(`Expected a Linux-only package: ${filename}`);
+    const systems = name === main ? ["linux", "win32"] : [name.slice(main.length + 1).split("-")[0]];
+    if (!isDeepStrictEqual(manifest.os, systems)) throw new Error(`Expected os ${systems.join(", ")} in ${filename}`);
     if (name === main && !isDeepStrictEqual(manifest.optionalDependencies, dependencies)) {
-      throw new Error(`${filename} must depend on the matching Linux binaries`);
+      throw new Error(`${filename} must depend on the matching binaries`);
     }
     const hash = createHash("sha512");
     for await (const chunk of createReadStream(file)) hash.update(chunk);

@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -23,7 +24,7 @@ type Git struct {
 // Open finds the checkout that contains dir.
 func Open(ctx context.Context, dir string) (Git, error) {
 	out, err := Git{Dir: dir}.run(ctx, "rev-parse", "--show-toplevel")
-	return Git{Dir: strings.TrimSuffix(string(out), "\n")}, err
+	return Git{Dir: filepath.FromSlash(strings.TrimSuffix(string(out), "\n"))}, err
 }
 
 func (g Git) run(ctx context.Context, args ...string) ([]byte, error) {

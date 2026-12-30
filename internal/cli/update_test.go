@@ -5,11 +5,13 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/altvoratech/argos/internal/config"
 	"github.com/altvoratech/argos/internal/docscan"
+	"github.com/altvoratech/argos/internal/privatefile"
 	"github.com/altvoratech/argos/internal/setup"
 	"github.com/altvoratech/argos/internal/skills"
 )
@@ -212,9 +214,15 @@ func TestUpdateBackupRestoresOnlyItsScope(t *testing.T) {
 		t.Fatal("declined backup changed Claude")
 	}
 	guided(t, "y\n", "update", "--user", "--backup")
-	if info, err := os.Stat(backup); err != nil || info.Mode().Perm() != 0o600 {
+	f, err := os.Open(backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, err := f.Stat(); err != nil || !privatefile.Private(f, info) {
+		f.Close()
 		t.Fatalf("backup not private: %v, %v", info, err)
 	}
+	f.Close()
 	current := setupFile(t, settings)
 	if bytes.Equal(old, current) || bytes.Equal(metadata, setupFile(t, record)) {
 		t.Fatal("expected changed settings and ownership record")
@@ -262,7 +270,12 @@ func TestAgentRollbackRequiresConsentInBothScopes(t *testing.T) {
 			// Back up real installed files without depending on a specific
 			// historical release of either integration.
 			old := map[string][]byte{}
-			for i, agent := range []string{"antigravity", "opencode"} {
+			agents := []string{"antigravity", "opencode"}
+			// Antigravity cannot be installed on Windows.
+			if runtime.GOOS == "windows" {
+				agents, paths = agents[1:], paths[1:]
+			}
+			for i, agent := range agents {
 				guided(t, "y\n", scope, "connect", agent)
 				path := paths[i]
 				data, err := plan.Read(path)

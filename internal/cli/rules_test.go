@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -42,7 +43,7 @@ run = "pnpm test"
 
 	bin := t.TempDir()
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	doctorFile(t, filepath.Join(bin, "souei"), "#!/bin/sh\nexit 0\n", 0o700)
+	stubTool(t, filepath.Join(bin, "souei"), "exit 0", "exit /b 0")
 
 	before := setupFile(t, config.FileName)
 	raw := docsRun(t, "project", "rules", "--json")
@@ -122,7 +123,7 @@ skills = ["old"]
 	r.write("README.md", "# Demo")
 	r.write(".agents/skills/argos/SKILL.md", "---\nname: argos\ndescription: Guide\n---\nGuide")
 	bin := t.TempDir()
-	doctorFile(t, filepath.Join(bin, "souei"), "#!/bin/sh\nexit 0\n", 0o700)
+	stubTool(t, filepath.Join(bin, "souei"), "exit 0", "exit /b 0")
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	root, err := os.Getwd()
 	if err != nil {
@@ -205,7 +206,7 @@ func TestProjectRulesRespectsExplicitOptOutsAndPlaceholderTest(t *testing.T) {
 	r.write("package.json", `{"scripts":{"test":"echo \"Error: no test specified\" && exit 1"}}`)
 	bin := t.TempDir()
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	doctorFile(t, filepath.Join(bin, "souei"), "#!/bin/sh\nexit 0\n", 0o700)
+	stubTool(t, filepath.Join(bin, "souei"), "exit 0", "exit /b 0")
 
 	raw := docsRun(t, "project", "rules", "--json")
 	var report rulesReport
@@ -311,7 +312,9 @@ func TestProjectRulesApplyRequiresHumanAndRestoresNewConfig(t *testing.T) {
 func TestProjectDoctorDoesNotFallbackToUserConfig(t *testing.T) {
 	t.Chdir(t.TempDir())
 	home := isolatedHome(t)
-	docsWrite(t, filepath.Join(home, "config/argos/argos.toml"), "version=1\n[[disk]]\npath='/'\n")
+	// A disk path must be absolute, and "/" is not one on Windows.
+	disk := "version=1\n[[disk]]\npath='" + filepath.ToSlash(home) + "'\n"
+	docsWrite(t, filepath.Join(home, "config/argos/argos.toml"), disk)
 	out, err := output(t, "project", "doctor")
 	if err == nil || !strings.Contains(out, "no project argos.toml found") || strings.Contains(out, "config/argos/argos.toml") {
 		t.Fatalf("project doctor fell back to user monitoring config: %q %v", out, err)
@@ -329,7 +332,7 @@ func TestProjectDoctorDoesNotFallbackToUserConfig(t *testing.T) {
 func TestProjectScopeIncludesLocalCommandsAndEnrichedStatus(t *testing.T) {
 	r := newRepo(t, "")
 	isolatedHome(t)
-	guided(t, "y\nn\nn\nn\nn\ny\n", "setup", "agents")
+	guided(t, agentAnswers("ynnnn")+"y\n", "setup", "agents")
 	legacySettings(t, ".claude/settings.json", "project")
 	r.write("README.md", "# App\n")
 	r.write("package.json", `{"scripts":{"lint":"eslint"}}`)
@@ -401,7 +404,7 @@ func TestProjectRulesEdgeCases(t *testing.T) {
 	origPATH := os.Getenv("PATH")
 	// Non-Git project with untracked-free local files and no Souei.
 	t.Chdir(t.TempDir())
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	t.Setenv("PATH", t.TempDir())
 	doctorFile(t, "argos.toml", "version=1\n[guard]\n", 0o600)
 	doctorFile(t, "README.md", "# Local\n", 0o600)
@@ -584,21 +587,23 @@ run = "go test -race ./..."
 	// Uppercase placeholder test script and symlinked package.json must not crash rules.
 	r = newRepo(t, "")
 	r.write("README.md", "# App\n")
-	if err := os.Symlink("README.md", "package.json"); err != nil {
-		t.Fatal(err)
-	}
-	r.git("add", "package.json")
-	raw = docsRun(t, "project", "rules", "--json")
-	if err := json.Unmarshal([]byte(raw), &report); err != nil {
-		t.Fatal(err)
-	}
-	for _, s := range report.Suggestions {
-		if strings.HasPrefix(s.ID, "verify.command/") {
-			t.Fatalf("symlinked package.json produced command rule: %s", s.ID)
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink("README.md", "package.json"); err != nil {
+			t.Fatal(err)
 		}
-	}
-	if err := os.Remove("package.json"); err != nil {
-		t.Fatal(err)
+		r.git("add", "package.json")
+		raw = docsRun(t, "project", "rules", "--json")
+		if err := json.Unmarshal([]byte(raw), &report); err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range report.Suggestions {
+			if strings.HasPrefix(s.ID, "verify.command/") {
+				t.Fatalf("symlinked package.json produced command rule: %s", s.ID)
+			}
+		}
+		if err := os.Remove("package.json"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	r.write("package.json", `{"scripts":{"test":"ECHO \"Error: NO TEST SPECIFIED\" && exit 1"}}`)
 	raw = docsRun(t, "project", "rules", "--json")
@@ -619,7 +624,12 @@ func TestHintsAndBrokenLocalSoueiAndDoctorFallback(t *testing.T) {
 	if err := os.MkdirAll("node_modules/.bin", 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink("/nonexistent/souei", "node_modules/.bin/souei"); err != nil {
+	// Windows has no dangling launcher link: npm leaves a package without its .cmd.
+	if runtime.GOOS == "windows" {
+		if err := os.MkdirAll("node_modules/@altvoratech/souei", 0o700); err != nil {
+			t.Fatal(err)
+		}
+	} else if err := os.Symlink("/nonexistent/souei", "node_modules/.bin/souei"); err != nil {
 		t.Fatal(err)
 	}
 	// Custom commit-msg + missing pre-push must not suggest setup hooks.
@@ -637,7 +647,7 @@ func TestHintsAndBrokenLocalSoueiAndDoctorFallback(t *testing.T) {
 	}
 
 	// Already-connected hints must use scoped commands.
-	guided(t, "y\nn\nn\nn\nn\ny\n", "setup", "agents")
+	guided(t, agentAnswers("ynnnn")+"y\n", "setup", "agents")
 	setupAgentsOut := guided(t, "n\nn\nn\nn\n", "setup", "agents")
 	if !strings.Contains(setupAgentsOut, "argos project update --hooks") {
 		t.Fatalf("setup agents printed stale refresh hint: %s", setupAgentsOut)
@@ -658,7 +668,7 @@ func TestHintsAndBrokenLocalSoueiAndDoctorFallback(t *testing.T) {
 	}
 	// Running directly inside ~/.config/argos is not a fallback.
 	t.Chdir(filepath.Join(home, "config/argos"))
-	docsWrite(t, "argos.toml", "version=1\n[[disk]]\npath='/'\n")
+	docsWrite(t, "argos.toml", "version=1\n[[disk]]\npath='"+filepath.ToSlash(home)+"'\n")
 	directOut := docsRun(t, "doctor")
 	if strings.Contains(directOut, "fallback") {
 		t.Fatalf("direct user config run mislabeled as fallback: %s", directOut)
@@ -737,14 +747,16 @@ func TestProjectStatusHuskyHooksAndCIDevDependencies(t *testing.T) {
 	}
 
 	// Symlinked package.json must not follow the link or suggest setup ci.
-	r = newRepo(t, "structure = true\n")
-	r.write("target.json", `{"devDependencies":{"@altvoratech/argos":"^1.0.0","@altvoratech/souei":"^1.0.0"},"scripts":{"x":"symlink-secret"}}`)
-	if err := os.Symlink("target.json", "package.json"); err != nil {
-		t.Fatal(err)
-	}
-	out = docsRun(t, "project")
-	if strings.Contains(out, "argos project setup ci") || !strings.Contains(out, "GitHub Actions: not configured") || strings.Contains(out, "symlink-secret") {
-		t.Fatalf("unexpected CI output for symlinked package.json: %s", out)
+	if runtime.GOOS != "windows" {
+		r = newRepo(t, "structure = true\n")
+		r.write("target.json", `{"devDependencies":{"@altvoratech/argos":"^1.0.0","@altvoratech/souei":"^1.0.0"},"scripts":{"x":"symlink-secret"}}`)
+		if err := os.Symlink("target.json", "package.json"); err != nil {
+			t.Fatal(err)
+		}
+		out = docsRun(t, "project")
+		if strings.Contains(out, "argos project setup ci") || !strings.Contains(out, "GitHub Actions: not configured") || strings.Contains(out, "symlink-secret") {
+			t.Fatalf("unexpected CI output for symlinked package.json: %s", out)
+		}
 	}
 
 	// Valid devDependencies without a lockfile, with missing integrity, with an
@@ -780,16 +792,18 @@ func TestProjectStatusHuskyHooksAndCIDevDependencies(t *testing.T) {
 	if err := os.Remove("package-lock.json"); err != nil {
 		t.Fatal(err)
 	}
-	r.write("real-lock.json", validLock)
-	if err := os.Symlink("real-lock.json", "package-lock.json"); err != nil {
-		t.Fatal(err)
-	}
-	out = docsRun(t, "project")
-	if strings.Contains(out, "argos project setup ci") || !strings.Contains(out, "regular file") {
-		t.Fatalf("expected symlinked lockfile refusal without setup ci: %s", out)
-	}
-	if err := os.Remove("package-lock.json"); err != nil {
-		t.Fatal(err)
+	if runtime.GOOS != "windows" {
+		r.write("real-lock.json", validLock)
+		if err := os.Symlink("real-lock.json", "package-lock.json"); err != nil {
+			t.Fatal(err)
+		}
+		out = docsRun(t, "project")
+		if strings.Contains(out, "argos project setup ci") || !strings.Contains(out, "regular file") {
+			t.Fatalf("expected symlinked lockfile refusal without setup ci: %s", out)
+		}
+		if err := os.Remove("package-lock.json"); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	r.write("package-lock.json", validLock)
@@ -812,7 +826,8 @@ func TestProjectStatusHuskyHooksAndCIDevDependencies(t *testing.T) {
 	noSetupFile(t, setup.CIPath)
 
 	// Unreadable package-lock.json suppresses setup ci without leaking path errors.
-	if os.Geteuid() != 0 {
+	// Windows modes cannot take read access away.
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
 		r = newRepo(t, "")
 		r.write("package.json", argosOnly)
 		r.write("package-lock.json", validShrinkwrap)
@@ -834,15 +849,17 @@ func TestProjectStatusHuskyHooksAndCIDevDependencies(t *testing.T) {
 		t.Fatal(err)
 	}
 	doctorFile(t, "other.yml", "name: other\n", 0o600)
-	if err := os.Symlink("../../other.yml", setup.CIPath); err != nil {
-		t.Fatal(err)
-	}
-	out = docsRun(t, "project")
-	if strings.Contains(out, "present (not validated)") || !strings.Contains(out, "GitHub Actions: .github/workflows/argos.yml must be a regular file, not a link or directory") {
-		t.Fatalf("unexpected CI output for symlinked workflow without package.json: %s", out)
-	}
-	if err := os.Remove(setup.CIPath); err != nil {
-		t.Fatal(err)
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink("../../other.yml", setup.CIPath); err != nil {
+			t.Fatal(err)
+		}
+		out = docsRun(t, "project")
+		if strings.Contains(out, "present (not validated)") || !strings.Contains(out, "GitHub Actions: .github/workflows/argos.yml must be a regular file, not a link or directory") {
+			t.Fatalf("unexpected CI output for symlinked workflow without package.json: %s", out)
+		}
+		if err := os.Remove(setup.CIPath); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := os.Mkdir(setup.CIPath, 0o700); err != nil {
 		t.Fatal(err)
@@ -855,9 +872,7 @@ func TestProjectStatusHuskyHooksAndCIDevDependencies(t *testing.T) {
 		t.Fatal(err)
 	}
 	doctorFile(t, "realgh/workflows/argos.yml", "name: fake\n", 0o600)
-	if err := os.Symlink("realgh", ".github"); err != nil {
-		t.Fatal(err)
-	}
+	dirLink(t, "realgh", ".github")
 	out = docsRun(t, "project")
 	if strings.Contains(out, "present (not validated)") || !strings.Contains(out, ".github must be a directory, not a file or link") {
 		t.Fatalf("unexpected CI output for symlinked .github parent: %s", out)
@@ -872,23 +887,25 @@ func TestProjectRulesRootSymlinkAndGitFailure(t *testing.T) {
 	r.write("target.txt", `{"a":"1"}`)
 	r.write("fr.json", `{"a":"1"}`)
 	r.write("es.json", `{"a":"1"}`)
-	if err := os.Symlink("target.txt", "en.json"); err != nil {
-		t.Fatal(err)
-	}
-	r.git("add", "en.json")
-
-	raw := docsRun(t, "project", "rules", "--json")
-	var report rulesReport
-	if err := json.Unmarshal([]byte(raw), &report); err != nil {
-		t.Fatal(err)
-	}
-	for _, s := range report.Suggestions {
-		if s.ID == "verify.same_keys/locales" {
-			t.Fatalf("root symlink en.json did not skip verify.same_keys/locales: %s", raw)
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink("target.txt", "en.json"); err != nil {
+			t.Fatal(err)
 		}
-	}
-	if !strings.Contains(strings.Join(report.Skipped, "\n"), "Skipped verify.same_keys/locales:") {
-		t.Fatalf("expected skip note for root symlink locale directory, got %v", report.Skipped)
+		r.git("add", "en.json")
+
+		raw := docsRun(t, "project", "rules", "--json")
+		var report rulesReport
+		if err := json.Unmarshal([]byte(raw), &report); err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range report.Suggestions {
+			if s.ID == "verify.same_keys/locales" {
+				t.Fatalf("root symlink en.json did not skip verify.same_keys/locales: %s", raw)
+			}
+		}
+		if !strings.Contains(strings.Join(report.Skipped, "\n"), "Skipped verify.same_keys/locales:") {
+			t.Fatalf("expected skip note for root symlink locale directory, got %v", report.Skipped)
+		}
 	}
 
 	// dirHasUncheckedJSON and suggestLocaleRules must fail closed when git is
@@ -913,22 +930,29 @@ func TestProjectRulesRootSymlinkAndGitFailure(t *testing.T) {
 func TestProjectRulesLiteralPathspecAndUnreadablePackageJSON(t *testing.T) {
 	r := newRepo(t, "")
 	isolatedHome(t)
-	r.write(":locales/en.json", `{"a":"1"}`)
-	r.write(":locales/fr.json", `{"a":"1"}`)
+	// Both names are pathspec magic. Windows does not allow ':' in a name.
+	dir := ":locales"
+	if runtime.GOOS == "windows" {
+		dir = "[locales]"
+	}
+	en, fr := dir+"/en.json", dir+"/fr.json"
+	r.write(en, `{"a":"1"}`)
+	r.write(fr, `{"a":"1"}`)
 	root, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
 	// docscan.SafePath excludes ':' paths from rules scans, while
 	// dirHasUncheckedJSON still handles them literally via GIT_LITERAL_PATHSPECS=1.
-	if dirHasUncheckedJSON(root, ":locales", []string{":locales/en.json", ":locales/fr.json"}) {
-		t.Fatal("dirHasUncheckedJSON failed to treat :locales literally")
+	if dirHasUncheckedJSON(root, dir, []string{en, fr}) {
+		t.Fatal("dirHasUncheckedJSON failed to treat the directory literally")
 	}
-	if !dirHasUncheckedJSON(root, ":locales", []string{":locales/en.json"}) {
-		t.Fatal("dirHasUncheckedJSON missed untracked-from-verified :locales/fr.json")
+	if !dirHasUncheckedJSON(root, dir, []string{en}) {
+		t.Fatal("dirHasUncheckedJSON missed untracked-from-verified fr.json")
 	}
 
-	if os.Geteuid() != 0 {
+	// Windows modes cannot take read access away.
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
 		r = newRepo(t, "")
 		r.write("go.mod", "module example\n")
 		r.write("package.json", `{"scripts":{"lint":"eslint"}}`)
@@ -973,24 +997,26 @@ func TestProjectRulesRejectsInvalidLocaleFilesAndChecksCommandEquivalents(t *tes
 	r.write("real/en.json", `{"a":"1"}`)
 	r.write("real/fr.json", `{"a":"1"}`)
 	r.write("linked/fr.json", `{"a":"1"}`)
-	if err := os.Symlink("../real/en.json", "linked/en.json"); err != nil {
-		t.Fatal(err)
+	// File links need a privilege on Windows. The directory link below does not.
+	fileLinks := runtime.GOOS != "windows"
+	if fileLinks {
+		if err := os.Symlink("../real/en.json", "linked/en.json"); err != nil {
+			t.Fatal(err)
+		}
+		r.git("add", "linked/en.json")
+		r.write("linkedmixed/fr.json", `{"a":"1"}`)
+		r.write("linkedmixed/es.json", `{"a":"1"}`)
+		if err := os.Symlink("../real/en.json", "linkedmixed/en.json"); err != nil {
+			t.Fatal(err)
+		}
+		r.git("add", "linkedmixed/en.json")
 	}
-	r.git("add", "linked/en.json")
-	r.write("linkedmixed/fr.json", `{"a":"1"}`)
-	r.write("linkedmixed/es.json", `{"a":"1"}`)
-	if err := os.Symlink("../real/en.json", "linkedmixed/en.json"); err != nil {
-		t.Fatal(err)
-	}
-	r.git("add", "linkedmixed/en.json")
 	r.write("linkeddir/en.json", `{"a":"1"}`)
 	r.write("linkeddir/fr.json", `{"a":"1"}`)
 	if err := os.RemoveAll("linkeddir"); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink("real", "linkeddir"); err != nil {
-		t.Fatal(err)
-	}
+	dirLink(t, "real", "linkeddir")
 
 	raw := docsRun(t, "project", "rules", "--json")
 	if strings.Contains(raw, "private-locale-secret") {
@@ -1010,7 +1036,11 @@ func TestProjectRulesRejectsInvalidLocaleFilesAndChecksCommandEquivalents(t *tes
 			t.Errorf("unexpected locale rule for %s in %v", bad, ids)
 		}
 	}
-	for _, bad := range []string{"arrays", "nulls", "broken", "big", "linkedmixed"} {
+	noted := []string{"arrays", "nulls", "broken", "big"}
+	if fileLinks {
+		noted = append(noted, "linkedmixed")
+	}
+	for _, bad := range noted {
 		if !strings.Contains(skippedText, "Skipped verify.same_keys/"+bad+":") {
 			t.Errorf("expected explicit skip note for %s, got %v", bad, report.Skipped)
 		}
@@ -1024,15 +1054,16 @@ func TestProjectRulesRejectsInvalidLocaleFilesAndChecksCommandEquivalents(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	directOut, directNotes, err := suggestLocaleRules(root, false, []string{
-		"linked/en.json", "linked/fr.json",
-		"linkeddir/en.json", "linkeddir/fr.json",
-	}, map[string]bool{}, nil)
+	candidates, links := []string{"linkeddir/en.json", "linkeddir/fr.json"}, []string{"linkeddir"}
+	if fileLinks {
+		candidates, links = append(candidates, "linked/en.json", "linked/fr.json"), append(links, "linked")
+	}
+	directOut, directNotes, err := suggestLocaleRules(root, false, candidates, map[string]bool{}, nil)
 	if err != nil || len(directOut) != 0 {
 		t.Fatalf("suggestLocaleRules accepted symlinked locale candidates: %+v %v", directOut, err)
 	}
 	directSkipped := strings.Join(directNotes, "\n")
-	for _, bad := range []string{"linked", "linkeddir"} {
+	for _, bad := range links {
 		if !strings.Contains(directSkipped, "Skipped verify.same_keys/"+bad+":") {
 			t.Errorf("expected direct skip note for %s, got %v", bad, directNotes)
 		}

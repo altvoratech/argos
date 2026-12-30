@@ -6,11 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"reflect"
 	"unicode/utf8"
 
+	"github.com/altvoratech/argos/internal/config"
 	"github.com/altvoratech/argos/internal/setup"
 )
 
@@ -25,7 +25,7 @@ func digest(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) 
 
 // IntegrationRecord is relative to the home directory pinned by the user plan.
 func IntegrationRecord(home string) (string, error) {
-	config, err := os.UserConfigDir()
+	config, err := config.UserDir()
 	if err != nil {
 		return "", err
 	}
@@ -33,7 +33,7 @@ func IntegrationRecord(home string) (string, error) {
 	if err != nil || !filepath.IsLocal(file) {
 		return "", errors.New("user integration settings must be inside your home directory; check XDG_CONFIG_HOME")
 	}
-	return file, nil
+	return filepath.ToSlash(file), nil
 }
 
 func installations(plan *setup.Plan, home string) (string, map[string]installation, error) {
@@ -161,6 +161,11 @@ func planAgent(plan *setup.Plan, dir, agent, file string, user bool, action Agen
 		if action == RemoveAgent {
 			return Absent, installation{}, nil
 		}
+		return Absent, previous, nil
+	}
+	// Personal Antigravity settings alone must not block diagnosis or
+	// updates of the other adapters on a Windows account.
+	if filepath.Separator == '\\' && agent == "antigravity" && action == UpdateAgent && !AntigravityInstalled(old) {
 		return Absent, previous, nil
 	}
 	command, err := hookPath(agent, dir, user)
