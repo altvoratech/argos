@@ -35,7 +35,7 @@ jobs:
   publish:
     needs: ci
     runs-on: ubuntu-latest
-    timeout-minutes: 45 # npm can take minutes to show each of the four packages.
+    timeout-minutes: 60 # npm can take minutes to show each of the five packages.
     # Require owner review here and restrict each npm trusted publisher to this environment.
     environment: npm
     permissions:
@@ -62,6 +62,7 @@ jobs:
         include:
           - { target: linux-x64, os: ubuntu-latest }
           - { target: win32-x64, os: windows-latest }
+          - { target: win32-arm64, os: windows-11-arm }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:

@@ -6,7 +6,7 @@ Install the CLI with `npm install --global @altvoratech/argos` or use a native b
 
 ## Windows x64 preview
 
-From the release after 0.2.0, install with npm as on Linux. You can also use the native [Windows build](../README.md#windows-x64) and [PowerShell guide](windows.md). Use Git for Windows for repository checks. `[[verify.command]]` still uses `sh -c`; Argos looks for `sh.exe` on `PATH` and then under Git's `bin` directory.
+From 0.3.0, install with npm on x64 or arm64, as on Linux. You can also use the native [Windows build](../README.md#windows-x64) and [PowerShell guide](windows.md). Use Git for Windows for repository checks. `[[verify.command]]` still uses `sh -c`; Argos looks for `sh.exe` on `PATH` and then under Git's `bin` directory.
 
 Account settings default to `%USERPROFILE%\.config\argos` and state to `%USERPROFILE%\.local\state\argos`. Absolute `XDG_CONFIG_HOME` and `XDG_STATE_HOME` override the respective base directories. `init --user` selects the root of the configuration drive. Specify disk directories with forward slashes, such as `path = "D:/data"`. Use webhooks for notifications. Desktop alerts, inode counters and Linux disk writer attribution are unavailable.
 
@@ -134,7 +134,7 @@ Run `npm run argos -- init` once, then `npm run argos -- doctor` or `npm run che
 
 - **One-off:** `npx @altvoratech/argos --version`. Use the full name; the unscoped package is unrelated. Never install from the network inside a hook.
 - **Global:** `npm install --global @altvoratech/argos`. Make sure the service or cron job can find `argos` and Node, or use a native build.
-- **Missing binary:** use Node.js 18+ on Linux (x64 or arm64). Run `npm ci --include=dev --include=optional` on the target system instead of copying `node_modules`. A missing or non-executable binary exits with 3.
+- **Missing binary:** use Node.js 18+ on Linux or Windows (x64 or arm64). Run `npm ci --include=dev --include=optional` on the target system instead of copying `node_modules`. A missing or non-executable binary exits with 3.
 - **Update or remove:** `npm update @altvoratech/argos` or `npm uninstall @altvoratech/argos` (add `--global` for global installs). Disconnect agent hooks and remove Git hook calls before uninstalling.
 
 ## `argos help`

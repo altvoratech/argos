@@ -12,7 +12,7 @@ const status = (code) => new Response(null, { status: code });
 const published = ({ name, version, integrity }) => Response.json({ name, version, dist: { integrity } });
 const absentVersion = (pkg) => [status(404), Response.json({ name: pkg.name })];
 
-test("the release takes three platform packages, each restricted to its own system", async (t) => {
+test("the release takes four platform packages, each restricted to its own system", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "argos-release-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const out = join(root, "out");
@@ -24,11 +24,12 @@ test("the release takes three platform packages, each restricted to its own syst
     writeFileSync(join(stage, "package/package.json"), JSON.stringify({ name, version, repository, publishConfig, os, ...extra }));
     execFileSync("tar", ["-czf", `../out/${name.slice(1).replace("/", "-")}-${version}.tgz`, "package"], { cwd: stage });
   };
-  const names = ["linux-x64", "linux-arm64", "win32-x64"].map((target) => `@altvoratech/argos-${target}`);
+  const names = ["linux-x64", "linux-arm64", "win32-x64", "win32-arm64"].map((target) => `@altvoratech/argos-${target}`);
   const optionalDependencies = Object.fromEntries(names.map((name) => [name, version]));
   pack(names[0], ["linux"]);
   pack(names[1], ["linux"]);
   pack(names[2], ["win32"]);
+  pack(names[3], ["win32"]);
   pack("@altvoratech/argos", ["linux", "win32"], { optionalDependencies });
   assert.deepEqual((await releaseFiles(out)).map(({ name }) => name), [...names, "@altvoratech/argos"]);
 

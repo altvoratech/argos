@@ -2,7 +2,7 @@
 
 ## Install with npm
 
-From the release after 0.2.0, with Node.js 18+ and Git for Windows 2.35+:
+From 0.3.0, on x64 or arm64, with Node.js 18+ and Git for Windows 2.35+:
 
 ```powershell
 npm install --global @altvoratech/argos

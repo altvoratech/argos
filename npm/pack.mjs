@@ -23,9 +23,7 @@ const targets = JSON.parse(readFileSync(join(root, "npm/targets.json"), "utf8"))
 const { version, author, license, homepage, bugs, repository, publishConfig } = main;
 const release = /^\d+\.\d+\.\d+(?:-[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*)?$/;
 assert.match(version, release, "invalid npm version");
-// Windows ships for x64 only; every other listed system ships for every listed CPU.
-const matrix = main.os.flatMap((os) => main.cpu.map((cpu) => `${os}-${cpu}`)).filter((t) => t !== "win32-arm64");
-assert.deepEqual(targets, matrix, "npm targets and manifest disagree");
+assert.deepEqual(targets, main.os.flatMap((os) => main.cpu.map((cpu) => `${os}-${cpu}`)), "npm targets and manifest disagree");
 const modulePath = "github.com/altvoratech/argos";
 const binaries = build ? null : realpathSync(source);
 const found = build ? targets : targets.filter((t) => existsSync(join(binaries, t)));

@@ -62,7 +62,7 @@ As verificações nativas do `verify` nunca editam arquivos nem os adicionam ao 
 
 ## Instalação
 
-**Windows x64 (prévia):** os mesmos comandos do npm funcionam a partir da versão seguinte à 0.2.0. Na 0.2.0, ou para mudanças não publicadas, use a [compilação nativa pelo PowerShell](#windows-x64).
+**Windows x64 e arm64 (prévia):** os mesmos comandos do npm funcionam a partir da 0.3.0. Para mudanças não publicadas, use a [compilação nativa pelo PowerShell](#windows-x64).
 
 Para testar mudanças ainda não publicadas, [compile o código](#compilar-do-código). Para uma versão publicada, instale a CLI pelo npm. **Instalar a CLI não conecta agentes nem altera os hooks do Git.**
 
@@ -80,7 +80,7 @@ npm install --save-dev @altvoratech/argos
 ./node_modules/.bin/argos --version
 ```
 
-Instale apenas `@altvoratech/argos`. No **Linux x64 e arm64** e no **Windows x64**, o npm seleciona o binário correspondente (`@altvoratech/argos-linux-x64`, `@altvoratech/argos-linux-arm64` ou `@altvoratech/argos-win32-x64`). Mantenha as dependências opcionais habilitadas. O inicializador requer Node.js 18+ e as verificações do repositório precisam do Git 2.35+.
+Instale apenas `@altvoratech/argos`. No **Linux** e no **Windows**, x64 e arm64, o npm seleciona o binário correspondente (`@altvoratech/argos-linux-x64`, `@altvoratech/argos-linux-arm64`, `@altvoratech/argos-win32-x64` ou `@altvoratech/argos-win32-arm64`). Mantenha as dependências opcionais habilitadas. O inicializador requer Node.js 18+ e as verificações do repositório precisam do Git 2.35+.
 
 Para experimentar a CLI uma vez: `npx @altvoratech/argos --version`. O pacote npm `argos`, sem o escopo, é de outro projeto. Antes de remover a CLI, desconecte as [integrações de agentes](docs/usage.md#agent-integrations) e os hooks do Git.
 

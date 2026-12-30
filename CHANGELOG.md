@@ -4,10 +4,12 @@ Changes that affect people who use Argos. The format follows [Keep a Changelog](
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-30
+
 ### Added
 
 - Native Windows x64 preview with a portable ZIP build, Git for Windows hooks and command timeouts, disk monitoring, private audit files and console confirmations. The Antigravity launcher remains Unix-only.
-- npm installs Argos on Windows x64 through `@altvoratech/argos-win32-x64`, globally or as a project dependency. `argos user setup` accepts a global npm installation there.
+- npm installs Argos on Windows x64 and arm64 through `@altvoratech/argos-win32-x64` and `@altvoratech/argos-win32-arm64`, globally or as a project dependency. `argos user setup` accepts a global npm installation there.
 - On Windows, the guard checks the commands of the Bash tool of Claude Code, Oh My Pi and Pi like on Linux, including `C:\...` in quotes and `/c/...` paths. It asks before they start PowerShell, cmd, WSL, batch files or Windows system tools. Commands of OpenCode and of PowerShell tools are still reviewed one by one.
 
 ### Changed

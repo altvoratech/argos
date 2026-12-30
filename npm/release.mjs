@@ -14,8 +14,8 @@ const { version } = JSON.parse(readFileSync(new URL("argos/package.json", import
 
 export async function releaseFiles(directory) {
   const targets = JSON.parse(readFileSync(new URL("targets.json", import.meta.url), "utf8"));
-  if (!isDeepStrictEqual(targets, ["linux-x64", "linux-arm64", "win32-x64"])) {
-    throw new Error("Expected Linux x64 and arm64 and Windows x64 release targets");
+  if (!isDeepStrictEqual(targets, ["linux-x64", "linux-arm64", "win32-x64", "win32-arm64"])) {
+    throw new Error("Expected Linux and Windows release targets, each for x64 and arm64");
   }
   const binaries = targets.map((target) => `${main}-${target}`);
   const dependencies = Object.fromEntries(binaries.map((name) => [name, version]));

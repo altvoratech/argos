@@ -62,7 +62,7 @@ The built-in `verify` checks never edit or stage files. Review `[[verify.command
 
 ## Installation
 
-**Windows x64 (preview):** the same npm commands work from the release after 0.2.0. For 0.2.0, or unreleased changes, use the [native PowerShell build](#windows-x64).
+**Windows x64 and arm64 (preview):** the same npm commands work from 0.3.0. For unreleased changes, use the [native PowerShell build](#windows-x64).
 
 For unreleased changes, [build from source](#build-from-source). For a published version, install the CLI with npm. **Installing the CLI does not connect agents or change Git hooks.**
 
@@ -80,7 +80,7 @@ npm install --save-dev @altvoratech/argos
 ./node_modules/.bin/argos --version
 ```
 
-Install only `@altvoratech/argos`. On **Linux x64 and arm64** and **Windows x64**, npm selects the matching binary (`@altvoratech/argos-linux-x64`, `@altvoratech/argos-linux-arm64` or `@altvoratech/argos-win32-x64`). Keep optional dependencies enabled. The launcher requires Node.js 18+ and repository checks need Git 2.35+.
+Install only `@altvoratech/argos`. On **Linux** and **Windows**, x64 and arm64, npm selects the matching binary (`@altvoratech/argos-linux-x64`, `@altvoratech/argos-linux-arm64`, `@altvoratech/argos-win32-x64` or `@altvoratech/argos-win32-arm64`). Keep optional dependencies enabled. The launcher requires Node.js 18+ and repository checks need Git 2.35+.
 
 To try the CLI once: `npx @altvoratech/argos --version`. The unscoped npm package `argos` is unrelated. Before removing the CLI, disconnect its [agent integrations](docs/usage.md#agent-integrations) and Git hooks.
 
