@@ -6,7 +6,7 @@ Changes that affect people who use Argos. The format follows [Keep a Changelog](
 
 ### Added
 
-- Antigravity CLI connections work on Windows, for one checkout or the account. The hook runs through `cmd.exe` and refuses the action if Argos is missing, fails or takes too long. Argos cannot read PowerShell, so most commands need a review.
+- Antigravity CLI connections work on Windows, for one checkout or the account. The hook runs through `cmd.exe` and refuses the action if Argos is missing, fails or takes too long. Commands that Argos does not understand need a review.
 - Messages in Portuguese. Argos follows the language of the system and shows English for any other. `ARGOS_LANG=pt` or `ARGOS_LANG=en` forces one. Covers agent questions and refusals, `argos project`, `argos user`, `argos doctor`, `argos check`, `argos verify` and the main help. Setup wizards and the help of each command are still in English. JSON, exit codes, commands and rule names do not change.
 - A mistyped command or an option without dashes suggests the right one: `argos init user` answers `Did you mean: argos init --user`.
 
@@ -14,7 +14,8 @@ Changes that affect people who use Argos. The format follows [Keep a Changelog](
 
 - `argos` without a command shows what is on and the next command to run, instead of the help. Use `argos help` for the list of commands.
 - With `on_missing = "ask"`, a stale project scan or an Argos guide that was never generated no longer asks about each action. An existing guide must still be read. `on_missing = "deny"` keeps refusing, and `argos doctor` still reports the scan.
-- On Windows, OpenCode and Antigravity CLI run plain commands such as `npm run build` or `git status` without a question. Quotes, variables, operators and other programs still need a review, and read-only mode refuses them all.
+- On Windows, OpenCode and Antigravity CLI run plain commands such as `npm run build` or `git status` without a question. Variables and other programs still need a review, and read-only mode refuses them all.
+- On Windows, the guard understands PowerShell commands that only read, such as `Get-ChildItem`, `Get-Content` and `Select-String`, in OpenCode, Antigravity CLI and PowerShell tools. They run without a question, also in read-only mode. Files with secrets and the `deny` rules of the project still apply. Anything that Argos does not understand entirely is reviewed as before.
 
 ### Fixed
 

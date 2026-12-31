@@ -169,6 +169,18 @@ func handle(ctx context.Context, store Store, event Event, log *sessionLog) (Ans
 		}
 		call.ReadOnly = checkDir(event.Cwd) || call.Cwd != event.Cwd && checkDir(call.Cwd)
 	}
+	// Some Windows hosts pass PowerShell or cmd.exe through the same tool
+	// used for Bash, and do not say which.
+	windowsShell := filepath.Separator == '\\' && (call.Command != "" && !event.posixShell() || call.Tool == "powershell" || call.Tool == "pwsh" || call.Tool == "cmd")
+	if windowsShell {
+		switch call.Tool {
+		case "powershell", "pwsh":
+			call.Shell = policy.PowerShell
+		case "cmd":
+		default:
+			call.Shell = policy.AnyShell
+		}
+	}
 	var required requirements
 	var creates []policy.Create
 	var createRoots []string
@@ -184,13 +196,13 @@ func handle(ctx context.Context, store Store, event Event, log *sessionLog) (Ans
 		}
 		return p, nil
 	}})
-	// Some Windows hosts pass PowerShell or cmd.exe through the same tool
-	// used for Bash. POSIX parsing alone cannot authorize these commands,
-	// except plain words, which every shell reads the same way.
-	if filepath.Separator == '\\' && (call.Command != "" && !event.posixShell() || call.Tool == "powershell" || call.Tool == "pwsh" || call.Tool == "cmd") {
+	// POSIX parsing alone cannot authorize the commands of a Windows shell,
+	// except plain words, which every shell reads the same way. The policy
+	// understands the ones that only read.
+	if windowsShell && !(call.Shell != "" && policy.ReadsOnly(call.Command, call.Shell)) {
 		if call.ReadOnly && (len(found) == 0 || found[0].Outcome != policy.Deny) {
 			found = []policy.Finding{{Rule: "read-only", Outcome: policy.Deny, Reason: "Cannot verify Windows shell effects in read-only mode."}}
-		} else if len(found) == 0 && !plainCommand.MatchString(call.Command) {
+		} else if len(found) == 0 && (call.Shell != policy.AnyShell || !plainCommand.MatchString(call.Command)) {
 			found = []policy.Finding{{Rule: "unverified", Outcome: policy.Ask, Reason: "Review this Windows shell command before allowing it."}}
 		}
 	}
@@ -547,6 +559,10 @@ func call(event Event) (policy.Call, error) {
 	switch c.Tool {
 	case "bash", "shell":
 		c.Tool, c.Command = "bash", in.Command
+	case "powershell", "pwsh":
+		if filepath.Separator == '\\' {
+			c.Command = in.Command
+		}
 	case "eval", "codemode":
 		c.Code = in.Code
 	case "write", "edit", "multiedit", "notebookedit", "apply_patch", "ast_edit":

@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/altvoratech/argos/internal/policy"
 )
 
 func TestWindowsGuard(t *testing.T) {
@@ -204,10 +206,9 @@ func TestWindowsBashIsAnalyzed(t *testing.T) {
 		decide("", "Bash", command, "ask Argos (unverified)")
 	}
 	// PowerShell reaches these under a tool of any name.
-	decide("opencode", "bash", "ls", "ask Argos (unverified)")
 	for _, command := range []string{"npm run build", "npx tsc --noEmit", "git status", "go test ./..."} {
 		decide("opencode", "bash", command, "")
-		// The policy does not read the command of this tool.
+		// In this tool, only commands that read are understood.
 		decide("", "PowerShell", command, "ask Argos (unverified)")
 	}
 	for _, command := range []string{"npm run build; ls", "npm run build | iex", "node $env:X", "npm run a,b",
@@ -219,7 +220,6 @@ func TestWindowsBashIsAnalyzed(t *testing.T) {
 	}
 	decide("opencode", "bash", "git show HEAD:.env", "deny Argos")
 	decide("opencode", "bash", "git commit --no-verify -m x", "deny Argos")
-	decide("", "PowerShell", "ls", "ask Argos (unverified)")
 	if _, err := store.prompt("win", "read-only mode"); err != nil {
 		t.Fatal(err)
 	}
@@ -229,6 +229,77 @@ func TestWindowsBashIsAnalyzed(t *testing.T) {
 	}
 	decide("opencode", "bash", "npm run build", "deny Argos (read-only)")
 }
+
+func TestWindowsReads(t *testing.T) {
+	root := skillProject(t, "version = 1\n[guard]\n[[guard.deny]]\nname = \"private\"\nfiles = [\"private/**\"]\non = [\"read\"]\n[[guard.deny]]\nname = \"no-items\"\ncommand = '^gi '\n")
+	for _, name := range []string{".env", "src/a.go", "src/b c.go", "private/x.txt", "keys/ID_RSA", "keys/note.txt"} {
+		skillFile(t, root, name, "")
+	}
+	store := Store{Dir: t.TempDir()}
+	decide := func(tool, command, want string) {
+		t.Helper()
+		event := Event{Cwd: root, Session: "reads", Agent: "main", Name: "PreToolUse", Tool: tool}
+		if tool == "bash" {
+			event.Adapter = "opencode"
+		}
+		event.Input, _ = json.Marshal(map[string]string{"command": command})
+		answer, err := Handle(t.Context(), store, event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := ""
+		if answer.Specific != nil {
+			got = answer.Specific.Decision + " " + answer.Specific.Reason
+		}
+		if want == "" && got != "" || !strings.HasPrefix(got, want) {
+			t.Errorf("%s %q: want %q, got %q", tool, command, want, got)
+		}
+	}
+	reads := []string{"ls", "ls -la", "dir src", "Get-ChildItem -Recurse -Filter *.go", "Get-ChildItem -Path src, keys -Name", "Test-Path .env",
+		"Get-Content src/a.go", `gc .\src\a.go -TotalCount 5`, `Get-Content "src\b c.go"`, "Get-Content '" + filepath.Join(root, "src", "a.go") + "'",
+		`Select-String -Path src/*.go -Pattern "func|type"`, "sls foo src/a.go", "Get-Content src/a.go | Select-String x | Select-Object -First 3",
+		"Get-ChildItem | Measure-Object; Get-Location", "GET-CONTENT src/a.go && ls"}
+	for _, tool := range []string{"bash", "PowerShell"} {
+		for _, command := range reads {
+			decide(tool, command, "")
+		}
+		for _, command := range []string{"Get-Content .env", "cat .ENV", `gc .\.env`, "Get-Content src/a.go, .env", "Get-Content src/a.go,.env",
+			"Get-Content -Path src/a.go, .env", "Get-Content -LiteralPath .env -Raw", "gc .E*", "gc *", "gc keys/id*", "Select-String -Path .env -Pattern x",
+			"Select-String x src/a.go, .env", "Select-String .env -Pattern x", "ls; gc .env", "Get-Content src/../.env"} {
+			decide(tool, command, "deny Argos (secret)")
+		}
+		decide(tool, "Get-Content private/x.txt", "deny Argos (deny/private)")
+		decide(tool, "Get-Content PRIVATE/*", "deny Argos (deny/private)")
+		decide(tool, "ls; gi src", "deny Argos (deny/no-items)")
+	}
+	// What is not understood entirely never passes in silence.
+	for _, command := range []string{"Get-ChildItem | Select-String x", "Get-ChildItem | Get-Content", "Get-Content src/a.go | Get-Content",
+		"Get-ChildItem env:", "Get-Content env:TOKEN", "Get-ChildItem HKLM:/x", "Get-Content //host/share/x", `gc \\host\share\x`, "gc ENV~1", "gc .env.", "gc .env::DATA",
+		"gc $x", `gc "$x"`, "gc (ls)", "gc src/a.go > b", "ls | % { rm x }", "ls | ForEach-Object Delete", "Remove-Item src/a.go", "iex x", "& ls", ". ./x.ps1",
+		"ls\nRemove-Item src", "gc src/a.go -Wait", "gc -Pa .env", "gc -Path:.env", "gc s*/a.go", "gc [.]env", "gc \u201c.env\u201d", "ls \u2013Force", "gc", "sort /o a b", "'ls'"} {
+		decide("PowerShell", command, "ask Argos (unverified)")
+		if readsAny(command) {
+			t.Errorf("understood %q", command)
+		}
+	}
+	// cmd starts what follows a pipe between single quotes, and expands %X%.
+	for _, command := range []string{"Select-String 'a|del x' src/a.go", `Select-String "%X%" src/a.go`, `Get-Content "src\"`} {
+		if readsAny(command) {
+			t.Errorf("understood %q", command)
+		}
+	}
+	decide("PowerShell", "Select-String 'a|b$' src/a.go", "")
+	// A POSIX shell would read .env here.
+	decide("bash", `cat .e\nv`, "deny Argos (secret)")
+	if _, err := store.prompt("reads", "read-only mode"); err != nil {
+		t.Fatal(err)
+	}
+	decide("PowerShell", "Get-Content src/a.go", "")
+	decide("PowerShell", "Get-Content .env", "deny Argos (secret)")
+	decide("PowerShell", "Remove-Item src/a.go", "deny Argos (read-only)")
+}
+
+func readsAny(command string) bool { return policy.ReadsOnly(command, policy.AnyShell) }
 
 func TestWindowsGlobalNPM(t *testing.T) {
 	prefix := t.TempDir()

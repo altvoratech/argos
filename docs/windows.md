@@ -48,10 +48,12 @@ Unix inode usage or Linux disk writer attribution.
 
 Agent connections are optional. Review `& $argos project setup agents` in
 one checkout or `& $argos user setup` for your account. The Bash tool of
-Claude Code, Oh My Pi and Pi is checked like on Linux. Argos cannot read
-PowerShell or cmd.exe: commands of OpenCode, Antigravity CLI and PowerShell
-tools require review and are blocked in read-only mode. In the first two, plain
-commands such as `npm run build` run without review. The Antigravity hook runs
+Claude Code, Oh My Pi and Pi is checked like on Linux. In
+OpenCode, Antigravity CLI and PowerShell tools, commands that only read, such
+as `Get-Content` and `Select-String`, run without review unless a file holds
+secrets or a project rule forbids it. Other commands require review and are
+blocked in read-only mode. In the first two, plain commands such as
+`npm run build` also run without review. The Antigravity hook runs
 through cmd.exe and cannot use an installation path with `%`. Test your chosen
 host in a disposable checkout with an empty `.env` before relying on its
 protection.

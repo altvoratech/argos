@@ -17,7 +17,7 @@ Argos checks two things independently: changes read from Git and actions propose
 | `internal/repo` | What enters the repository: the index, a push or a range, read from Git |
 | `internal/verify` | The rules applied to it |
 | `internal/souei` | Runs Souei and reads its maps |
-| `internal/policy` | Reads the command of an agent as Bash does and decides about it |
+| `internal/policy` | Reads the command of an agent as Bash does, or as PowerShell does when it only reads, and decides about it |
 | `internal/guard` | Answers connected agents: permissions, orders for no changes and the files that connect them |
 | `internal/glob` | File patterns |
 | `internal/lang` | The language of the messages: detection, the Portuguese catalog and the translation of finished messages |

@@ -27,6 +27,8 @@ type Call struct {
 	StartDir string
 	// Command is Bash, and Code is a program for an interpreter.
 	Command, Code string
+	// Shell says that Command is for a shell of Windows: PowerShell or AnyShell.
+	Shell string
 	// Explicit file targets, including deletions and move sources in patches.
 	Reads, Writes, Deletes []string
 	// WriteText holds proposed text by explicit target. Missing is not empty.
@@ -183,7 +185,11 @@ func (i *inspection) inspect() error {
 			i.workspace = i.settings(root)
 			i.execDir, i.execLocal = start, i.workspace
 		}
-		if err := i.shell(i.Command, i.Cwd, 0); err != nil {
+		done, err := i.windowsCommand()
+		if err == nil && !done {
+			err = i.shell(i.Command, i.Cwd, 0)
+		}
+		if err != nil {
 			return err
 		}
 	}
