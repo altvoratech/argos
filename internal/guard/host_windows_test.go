@@ -255,8 +255,13 @@ func TestWindowsReads(t *testing.T) {
 			t.Errorf("%s %q: want %q, got %q", tool, command, want, got)
 		}
 	}
+	// The temporary folder can have a short name, as RUNNER~1, which always asks.
+	long, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	reads := []string{"ls", "ls -la", "dir src", "Get-ChildItem -Recurse -Filter *.go", "Get-ChildItem -Path src, keys -Name", "Test-Path .env",
-		"Get-Content src/a.go", `gc .\src\a.go -TotalCount 5`, `Get-Content "src\b c.go"`, "Get-Content '" + filepath.Join(root, "src", "a.go") + "'",
+		"Get-Content src/a.go", `gc .\src\a.go -TotalCount 5`, `Get-Content "src\b c.go"`, "Get-Content '" + filepath.Join(long, "src", "a.go") + "'",
 		`Select-String -Path src/*.go -Pattern "func|type"`, "sls foo src/a.go", "Get-Content src/a.go | Select-String x | Select-Object -First 3",
 		"Get-ChildItem | Measure-Object; Get-Location", "GET-CONTENT src/a.go && ls"}
 	for _, tool := range []string{"bash", "PowerShell"} {
