@@ -18,6 +18,7 @@ import (
 	"github.com/altvoratech/argos/internal/config"
 	"github.com/altvoratech/argos/internal/docscan"
 	"github.com/altvoratech/argos/internal/guard"
+	"github.com/altvoratech/argos/internal/lang"
 	"github.com/altvoratech/argos/internal/setup"
 	"github.com/altvoratech/argos/internal/skills"
 	"github.com/altvoratech/argos/internal/souei"
@@ -40,7 +41,7 @@ func reviewProject(action string, args []string) error {
 	if isHome(root) {
 		return errors.New("choose a project outside your home directory root. For account hooks: argos user")
 	}
-	fmt.Println("PROJECT —", check.Clean(root))
+	fmt.Println(lang.T("PROJECT —"), check.Clean(root))
 	plan := setup.New(root)
 	if action == "restore" {
 		return restoreProject(plan, root, args[0])
@@ -54,7 +55,7 @@ func reviewProject(action string, args []string) error {
 		if action != "status" {
 			return errors.New("no project argos.toml; run argos project setup first")
 		}
-		fmt.Println("No project rules yet. Start here: argos project setup (or preview rules: argos project rules)")
+		fmt.Println(lang.T("No project rules yet. Start here: argos project setup (or preview rules: argos project rules)"))
 		data = []byte(projectTemplate)
 	}
 	c, err := config.Parse(filepath.Join(root, config.FileName), data)
@@ -85,12 +86,12 @@ func reviewProject(action string, args []string) error {
 		return err
 	}
 	if hasConfig {
-		fmt.Println("Rules: local argos.toml. Static checks use Git; commands run on working files.")
+		fmt.Println(lang.T("Rules: local argos.toml. Static checks use Git; commands run on working files."))
 	}
 	if hasConfig && (slices.Contains(changes.Unstaged, config.FileName) || slices.Contains(changes.Untracked, config.FileName)) {
-		fmt.Println("Your local rules are not fully staged. Review argos.toml before sharing them.")
+		fmt.Println(lang.T("Your local rules are not fully staged. Review argos.toml before sharing them."))
 	}
-	fmt.Printf("Skills: %d installed. Project context: %s.\n", len(installed), state)
+	fmt.Printf(lang.T("Skills: %d installed. Project context: %s.\n"), len(installed), lang.T(state))
 	if action == "status" {
 		if hasConfig && state == skills.NoContext {
 			guide, err := plan.ReadLimit(skills.GeneratedPath, 1<<20)
@@ -103,25 +104,25 @@ func reviewProject(action string, args []string) error {
 					return err
 				}
 				if !slices.Equal(text, guide) {
-					fmt.Println("Review: the Argos guide differs from the saved rules.")
+					fmt.Println(lang.T("Review: the Argos guide differs from the saved rules."))
 				}
 			} else {
-				fmt.Println("No Argos guide. To create one: argos project setup skills")
+				fmt.Println(lang.T("No Argos guide. To create one: argos project setup skills"))
 			}
 		}
 		if hasConfig && c.Verify != nil {
-			fmt.Println("Git rules:", strings.Join(verify.Names(*c.Verify), ", "))
+			fmt.Println(lang.T("Git rules:"), strings.Join(verify.Names(*c.Verify), ", "))
 		}
 		if c.Guard != nil && c.Guard.Skills != nil && c.Guard.Skills.Enabled {
 			for _, rule := range c.Guard.Skills.Require {
-				fmt.Printf("  %s: %s on %s requires %s\n", rule.Name, strings.Join(rule.On, "/"), check.Clean(strings.Join(rule.Files, ", ")), strings.Join(rule.Skills, ", "))
+				fmt.Printf(lang.T("  %s: %s on %s requires %s\n"), rule.Name, strings.Join(rule.On, "/"), check.Clean(strings.Join(rule.Files, ", ")), strings.Join(rule.Skills, ", "))
 			}
 		} else {
-			fmt.Println("Skill read checks: off")
+			fmt.Println(lang.T("Skill read checks: off"))
 		}
 		projStatus, projErr := projectAgentUpdates(root)
 		if projErr != nil && len(projStatus) == 0 {
-			fmt.Println("optional Project hooks: cannot inspect project agent integrations")
+			fmt.Println(lang.T("optional Project hooks: cannot inspect project agent integrations"))
 		}
 		doctorAgents(root, c, nil, projStatus)
 		label := "Souei (optional):"
@@ -129,9 +130,9 @@ func reviewProject(action string, args []string) error {
 			label = "Souei (required):"
 		}
 		if program, err := souei.Find(root); err == nil {
-			fmt.Println(label, check.Clean(program))
+			fmt.Println(lang.T(label), check.Clean(program))
 		} else {
-			fmt.Println(label, check.Clean(err.Error()))
+			fmt.Println(lang.T(label), lang.Text(check.Clean(err.Error())))
 		}
 		if _, supported := doctorGit(); supported {
 			if _, err := os.Lstat(filepath.Join(root, ".git")); err == nil {
@@ -139,7 +140,7 @@ func reviewProject(action string, args []string) error {
 					missingHook, blockedHook, allInstalled := false, false, true
 					huskyDir := ""
 					for _, hook := range hooks {
-						fmt.Println("Git hook:", check.Clean(hook))
+						fmt.Println(lang.T("Git hook:"), lang.Text(check.Clean(hook)))
 						hookPath := ""
 						for _, status := range []string{": missing", ": installed", ": custom", ": not executable"} {
 							if trimmed, ok := strings.CutSuffix(hook, status); ok {
@@ -163,48 +164,48 @@ func reviewProject(action string, args []string) error {
 						}
 					}
 					if hasConfig && c.Verify != nil && missingHook && !blockedHook {
-						fmt.Println("Install missing Git hooks with: argos project setup hooks")
+						fmt.Println(lang.T("Install missing Git hooks with: argos project setup hooks"))
 					} else if c.Verify != nil && huskyDir != "" && !allInstalled {
 						parent := path.Dir(huskyDir)
-						fmt.Printf("Git hooks: %s may be generated by Husky; integrate Argos manually in %s and %s\n",
+						fmt.Printf(lang.T("Git hooks: %s may be generated by Husky; integrate Argos manually in %s and %s\n"),
 							check.Clean(huskyDir), check.Clean(path.Join(parent, "commit-msg")), check.Clean(path.Join(parent, "pre-push")))
 					}
 				} else {
-					fmt.Println("Git hooks: cannot inspect the active directory; check core.hooksPath and the Argos installation")
+					fmt.Println(lang.T("Git hooks: cannot inspect the active directory; check core.hooksPath and the Argos installation"))
 				}
 				ciPlan := setup.New(root)
 				if wf, err := ciPlan.ReadLimit(setup.CIPath, 1<<20); err == nil && wf != nil || errors.Is(err, setup.ErrTooLarge) {
-					fmt.Println("GitHub Actions:", setup.CIPath, "present (not validated)")
+					fmt.Println("GitHub Actions:", setup.CIPath, lang.T("present (not validated)"))
 				} else if c.Verify != nil {
 					if err != nil {
 						var pathErr *os.PathError
 						if errors.As(err, &pathErr) || strings.HasPrefix(err.Error(), root+":") {
-							fmt.Println("GitHub Actions: cannot inspect", setup.CIPath)
+							fmt.Println(lang.T("GitHub Actions: cannot inspect"), setup.CIPath)
 						} else {
-							fmt.Println("GitHub Actions:", check.Clean(err.Error()))
+							fmt.Println("GitHub Actions:", lang.Text(check.Clean(err.Error())))
 						}
 					} else if line := ciStatusLine(ciPlan, root, needsSouei(c.Verify)); line != "" {
-						fmt.Println(line)
+						fmt.Println(lang.Text(line))
 					}
 				}
 			}
 		}
 		if len(rules.Suggestions) > 0 {
-			fmt.Printf("Rule suggestions: %d available (preview: argos project rules)\n", len(rules.Suggestions))
+			fmt.Printf(lang.T("Rule suggestions: %d available (preview: argos project rules)\n"), len(rules.Suggestions))
 		}
 		if len(rules.UnconfiguredSkills) > 0 {
-			fmt.Printf("Unconfigured skills: %s\n", check.Clean(strings.Join(rules.UnconfiguredSkills, ", ")))
+			fmt.Printf(lang.T("Unconfigured skills: %s\n"), check.Clean(strings.Join(rules.UnconfiguredSkills, ", ")))
 		}
 		if !hasConfig {
 			return nil
 		}
 		for _, item := range items {
 			if item.addRoot != "" || item.dropRoot != "" || item.skill.Name != "" && item.skill.Path == "" || item.unmatched {
-				fmt.Println("Review:", check.Clean(item.label))
+				fmt.Println(lang.T("Review:"), lang.Text(check.Clean(item.label)))
 			}
 		}
-		fmt.Println("Review rules, archive skills and sync guides: argos project update")
-		fmt.Println("Check staged files: argos project verify   Account hooks: argos user")
+		fmt.Println(lang.T("Review rules, archive skills and sync guides: argos project update"))
+		fmt.Println(lang.T("Check staged files: argos project verify   Account hooks: argos user"))
 		return nil
 	}
 	projStatus, _ := projectAgentUpdates(root)

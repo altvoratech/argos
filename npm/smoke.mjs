@@ -24,7 +24,7 @@ const env = {
   // Windows cannot start programs from a bare environment; keep it and replace the homes.
   ...(windows ? { ...process.env, USERPROFILE: tmp, APPDATA: join(tmp, "appdata"), LOCALAPPDATA: join(tmp, "localappdata") }
     : { PATH: `${dirname(process.execPath)}:/usr/bin:/bin` }),
-  HOME: tmp, XDG_STATE_HOME: state, XDG_CONFIG_HOME: join(tmp, "config"),
+  ARGOS_LANG: "en", HOME: tmp, XDG_STATE_HOME: state, XDG_CONFIG_HOME: join(tmp, "config"),
   npm_config_registry: local?.url ?? "https://registry.npmjs.org/", npm_config_cache: join(tmp, "cache"),
   npm_config_audit: "false", npm_config_fund: "false", npm_config_ignore_scripts: "true",
 };

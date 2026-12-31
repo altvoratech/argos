@@ -100,9 +100,51 @@ func TestWindowsConsoleAndLauncher(t *testing.T) {
 	if err != nil || !strings.HasPrefix(path, `"file:///`) || strings.Contains(path, `\`) {
 		t.Fatalf("invalid local executable URL: %s %v", path, err)
 	}
-	if _, err := hookPath("antigravity", t.TempDir(), false); err == nil {
-		t.Fatal("cannot install a Unix-only launcher")
+	if _, err := hookPath("antigravity", `C:\100%PATH%`, false); err == nil {
+		t.Fatal("cmd.exe would expand the path and start another file")
 	}
+}
+
+func TestWindowsAntigravityLauncher(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "a & b (c)")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "argos.cmd")
+	quoted, _ := json.Marshal(filepath.ToSlash(path))
+	var hooks map[string]map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(antigravityHook(string(quoted), "global")), &hooks); err != nil {
+		t.Fatal(err)
+	}
+	type handlers []struct{ Command string }
+	var pre []struct{ Hooks handlers }
+	var invocation handlers
+	if json.Unmarshal(hooks["argos"]["PreToolUse"], &pre) != nil || json.Unmarshal(hooks["argos"]["PreInvocation"], &invocation) != nil {
+		t.Fatal("invalid hooks")
+	}
+	launch := func(command, want string) {
+		t.Helper()
+		// The command line that agy 1.6.6 builds, without the escapes of Go.
+		cmd := exec.Command("cmd.exe")
+		cmd.SysProcAttr = &windows.SysProcAttr{CmdLine: `cmd /s /c "` + command + `"`}
+		raw, err := cmd.Output()
+		if err != nil || strings.TrimSpace(string(raw)) != want {
+			t.Fatalf("wanted %s; got %s (%v)", want, raw, err)
+		}
+	}
+	const denied = `{"decision":"deny","reason":"Argos could not verify this action."}`
+	launch(pre[0].Hooks[0].Command, denied) // missing executable
+	launch(invocation[0].Command, `{"terminationBehavior":"terminate"}`)
+	script := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte("@echo off\r\n"+body+"\r\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script("echo %*")
+	launch(pre[0].Hooks[0].Command, "guard --scope=global --adapter=antigravity")
+	script("exit /b 3")
+	launch(pre[0].Hooks[0].Command, denied)
 }
 
 func TestWindowsParentChain(t *testing.T) {
@@ -163,11 +205,29 @@ func TestWindowsBashIsAnalyzed(t *testing.T) {
 	}
 	// PowerShell reaches these under a tool of any name.
 	decide("opencode", "bash", "ls", "ask Argos (unverified)")
+	for _, command := range []string{"npm run build", "npx tsc --noEmit", "git status", "go test ./..."} {
+		decide("opencode", "bash", command, "")
+		// The policy does not read the command of this tool.
+		decide("", "PowerShell", command, "ask Argos (unverified)")
+	}
+	for _, command := range []string{"npm run build; ls", "npm run build | iex", "node $env:X", "npm run a,b",
+		"npm run build\nls", "npm run build & ls", "npm run %X%", "git log @x", `node "a b.js"`, "npm.cmd run build"} {
+		decide("opencode", "bash", command, "ask Argos")
+	}
+	for _, command := range []string{"git log (ls)", "node a`n"} {
+		decide("opencode", "bash", command, "deny Argos (unverified)")
+	}
+	decide("opencode", "bash", "git show HEAD:.env", "deny Argos")
+	decide("opencode", "bash", "git commit --no-verify -m x", "deny Argos")
 	decide("", "PowerShell", "ls", "ask Argos (unverified)")
 	if _, err := store.prompt("win", "read-only mode"); err != nil {
 		t.Fatal(err)
 	}
 	decide("", "Bash", "powershell -c ls", "deny Argos (read-only)")
+	if _, err := store.prompt("opencode-"+digest([]byte("win")), "read-only mode"); err != nil {
+		t.Fatal(err)
+	}
+	decide("opencode", "bash", "npm run build", "deny Argos (read-only)")
 }
 
 func TestWindowsGlobalNPM(t *testing.T) {

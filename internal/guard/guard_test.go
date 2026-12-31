@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/altvoratech/argos/internal/lang"
 )
 
 func TestEventsOfAnAgent(t *testing.T) {
@@ -262,5 +264,22 @@ func TestOrderHoldsUntilTheNextMessage(t *testing.T) {
 	}
 	if _, err := s.prompt("../x", "a"); err == nil {
 		t.Error("a session is not a path")
+	}
+}
+
+// The language changes what the user reads, never the decision or the name of the rule.
+func TestPortugueseReasonKeepsTheDecision(t *testing.T) {
+	lang.Use(lang.Portuguese)
+	t.Cleanup(func() { lang.Use(lang.English) })
+	dir := t.TempDir()
+	os.Mkdir(filepath.Join(dir, ".git"), 0o700)
+	os.WriteFile(filepath.Join(dir, "argos.toml"), []byte("version = 1\n[[guard.deny]]\nname = \"x\"\nfiles = [\"x\"]\n"), 0o600)
+	answer, err := Handle(t.Context(), Store{Dir: t.TempDir()}, Event{Name: "PreToolUse", Session: "main", Scope: "global", Cwd: dir,
+		Tool: "Write", Input: json.RawMessage(`{"file_path":"argos.toml","content":"x"}`)})
+	if err != nil || answer.Specific == nil || answer.Specific.Decision != "deny" {
+		t.Fatalf("got %+v, %v", answer.Specific, err)
+	}
+	if got := answer.Specific.Reason; !strings.HasPrefix(got, "Argos [global] (self-defense): Só você pode mudar") || !strings.Contains(got, "argos.toml") {
+		t.Errorf("reason: %s", got)
 	}
 }

@@ -49,19 +49,12 @@ func isolatedHome(t *testing.T) string {
 }
 
 func agentAnswers(choices string) string {
-	// Antigravity's shell launcher is unavailable on Windows.
-	if filepath.Separator == '\\' {
-		choices = choices[:3] + choices[4:]
-	}
 	return strings.Join(strings.Split(choices, ""), "\n") + "\n"
 }
 
 var selectAllAgents = agentAnswers("yyyyy")
 
 func supportedAgents() []string {
-	if filepath.Separator == '\\' {
-		return []string{"claude", "omp", "pi", "opencode"}
-	}
 	return []string{"claude", "omp", "pi", "antigravity", "opencode"}
 }
 
@@ -115,13 +108,6 @@ func TestAgentConnectRequiresPreviewInBothScopes(t *testing.T) {
 		{"antigravity", ".agents/hooks.json", ".gemini/config/hooks.json", "fail open"},
 		{"opencode", ".opencode/plugins/argos.js", "config/opencode/plugins/argos.js", "OpenCode v2 only"},
 	} {
-		if filepath.Separator == '\\' && tc.agent == "antigravity" {
-			if _, err := output(t, "project", "connect", tc.agent); err == nil || !strings.Contains(err.Error(), "unavailable on Windows") {
-				t.Fatalf("expected Windows launcher warning: %v", err)
-			}
-			noSetupFile(t, tc.project)
-			continue
-		}
 		for _, scope := range []string{"project", "user"} {
 			path := tc.project
 			if scope == "user" {
@@ -283,7 +269,7 @@ func TestConsolidateAgentHooks(t *testing.T) {
 	noSetupFile(t, ".omp/extensions/argos.ts")
 	noSetupFile(t, ".pi/extensions/argos.ts")
 	noSetupFile(t, ".opencode/plugins/argos.js")
-	if doctorHook("antigravity", ".agents/hooks.json") || userHook("antigravity") != (filepath.Separator != '\\') || !userHook("opencode") ||
+	if doctorHook("antigravity", ".agents/hooks.json") || !userHook("antigravity") || !userHook("opencode") ||
 		!userHook("claude") || !userHook("omp") || !userHook("pi") || !bytes.Equal(before, setupFile(t, "argos.toml")) {
 		t.Fatal("consolidation changed user hooks or project rules")
 	}

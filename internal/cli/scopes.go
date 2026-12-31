@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/altvoratech/argos/internal/lang"
 	"io"
 	"path/filepath"
 	"slices"
@@ -19,8 +20,8 @@ func scoped(scope string, args []string) error {
 		if scope == "project" {
 			return reviewProject("status", nil)
 		}
-		fmt.Println("Account hooks only. For rules and skills: argos project")
-		fmt.Println("Install: argos user setup   Refresh: argos user update   Remove: argos user uninstall")
+		fmt.Println(lang.T("Account hooks only. For rules and skills: argos project"))
+		fmt.Println(lang.T("Install: argos user setup   Refresh: argos user update   Remove: argos user uninstall"))
 		return Run([]string{"doctor", "--user"})
 	}
 	if helpWord(args[0]) {
@@ -38,8 +39,8 @@ func scoped(scope string, args []string) error {
 		}
 	}
 	if scope == "user" {
-		if !slices.Contains([]string{"setup", "doctor", "connect", "uninstall", "update"}, action) {
-			return errors.New("user commands manage only account integrations. See: argos help user")
+		if actions := []string{"setup", "doctor", "connect", "uninstall", "update"}; !slices.Contains(actions, action) {
+			return didYouMean(errors.New("user commands manage only account integrations. See: argos help user"), scopedLikely(scope, action, actions))
 		}
 		return Run(append([]string{action, "--user"}, rest...))
 	}
@@ -77,6 +78,7 @@ func scoped(scope string, args []string) error {
 	case "init", "setup", "connect", "docs", "skill", "allow", "readonly":
 		return Run(args)
 	default:
-		return errors.New("unknown project command. See: argos help project")
+		return didYouMean(errors.New("unknown project command. See: argos help project"), scopedLikely(scope, action, []string{"status", "update", "restore", "doctor", "rules", "validate", "verify", "impact",
+			"uninstall", "init", "setup", "connect", "docs", "skill", "allow", "readonly"}))
 	}
 }

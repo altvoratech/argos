@@ -20,7 +20,8 @@ Argos checks two things independently: changes read from Git and actions propose
 | `internal/policy` | Reads the command of an agent as Bash does and decides about it |
 | `internal/guard` | Answers connected agents: permissions, orders for no changes and the files that connect them |
 | `internal/glob` | File patterns |
-| `npm` | The CLI launcher and platform-specific Linux binaries |
+| `internal/lang` | The language of the messages: detection, the Portuguese catalog and the translation of finished messages |
+| `npm` | The CLI launcher and the binaries for Linux and Windows |
 
 Document inspection is independent of `verify`: the inventory sees current working files; staged link checking still resolves against Git only. An explicit skill scan binds the guide to a digest of project paths, document contents, settings and generated references. A read proof for the guide therefore changes with its context. Optional freshness checks skip Git diffs, link parsing and Souei. They do not hash ordinary source contents or prove an agent read every linked file.
 
@@ -89,7 +90,7 @@ Souei does not say which imports only bring types. `internal/souei` pairs the de
 
 Time-limited permissions and orders are in `.guard`, in the state folder, shared by all projects. The policy refuses to write there. `guard` checks read-only projects against the working directories and resolved file targets, not just the agent's starting point.
 
-`internal/guard/antigravity.go` translates native hooks and maps the root conversation to a session and each conversation to an actor. Only the root can relay user instructions. The Linux launcher converts process failures into JSON denials because Antigravity ignores hook execution errors. `internal/guard/opencode.js` uses local v2 tool hooks, session IDs and agent IDs. The plugin requests a required native permission without a save option. It matches the request to the call and requires both a one-time reply and a successful host decision. An approval log record is not a grant. Both adapters depend on the host delivering events and enforcing decisions.
+`internal/guard/antigravity.go` translates native hooks and maps the root conversation to a session and each conversation to an actor. Only the root can relay user instructions. The launcher, for `sh` or for `cmd.exe` on Windows, converts process failures into JSON denials because Antigravity ignores hook execution errors. `internal/guard/opencode.js` uses local v2 tool hooks, session IDs and agent IDs. The plugin requests a required native permission without a save option. It matches the request to the call and requires both a one-time reply and a successful host decision. An approval log record is not a grant. Both adapters depend on the host delivering events and enforcing decisions.
 
 OMP keeps pending decisions and session approvals in the extension, never in `.guard`. Duplicate notifications must match the call ID, actor and input. OMP and Pi each share a pending decision across extension scopes only for the same live event. A launcher supplies its scope separately from the event. The scope labels the answer but never changes policy selection. Only a single project file creation can receive a reusable scope from the guard. The next write must independently pass all other checks and return the same rule and directory scope.
 

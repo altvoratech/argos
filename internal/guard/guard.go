@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/altvoratech/argos/internal/lang"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -184,11 +185,12 @@ func handle(ctx context.Context, store Store, event Event, log *sessionLog) (Ans
 		return p, nil
 	}})
 	// Some Windows hosts pass PowerShell or cmd.exe through the same tool
-	// used for Bash. POSIX parsing alone cannot authorize these commands.
+	// used for Bash. POSIX parsing alone cannot authorize these commands,
+	// except plain words, which every shell reads the same way.
 	if filepath.Separator == '\\' && (call.Command != "" && !event.posixShell() || call.Tool == "powershell" || call.Tool == "pwsh" || call.Tool == "cmd") {
 		if call.ReadOnly && (len(found) == 0 || found[0].Outcome != policy.Deny) {
 			found = []policy.Finding{{Rule: "read-only", Outcome: policy.Deny, Reason: "Cannot verify Windows shell effects in read-only mode."}}
-		} else if len(found) == 0 {
+		} else if len(found) == 0 && !plainCommand.MatchString(call.Command) {
 			found = []policy.Finding{{Rule: "unverified", Outcome: policy.Ask, Reason: "Review this Windows shell command before allowing it."}}
 		}
 	}
@@ -230,7 +232,7 @@ func handle(ctx context.Context, store Store, event Event, log *sessionLog) (Ans
 		if log.enabled() && !slices.Contains(log.rules, f.Rule) {
 			log.rules = append(log.rules, f.Rule)
 		}
-		reason := fmt.Sprintf("%s (%s): %s", label, f.Rule, check.Clean(f.Reason))
+		reason := fmt.Sprintf("%s (%s): %s", label, f.Rule, lang.Text(check.Clean(f.Reason)))
 		if f.Detail != "" {
 			reason += " [" + brief(f.Detail) + "]"
 		}
@@ -257,6 +259,11 @@ func handle(ctx context.Context, store Store, event Event, log *sessionLog) (Ans
 	}
 	return Answer{reply}, nil
 }
+
+// plainCommand is one developer program with literal arguments: no quotes,
+// variables, operators, escapes or lists. PowerShell has no alias for these
+// names, unlike ls or rm. The policy already read the command as POSIX.
+var plainCommand = regexp.MustCompile(`^(?:git|go|node|npm|npx|pnpm|yarn|bun|tsc|cargo)(?: +[A-Za-z0-9_./:=+-][A-Za-z0-9_./:=+@-]*)*$`)
 
 func sameDir(a, b string) bool {
 	first, err := os.Stat(a)

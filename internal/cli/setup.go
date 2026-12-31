@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/altvoratech/argos/internal/lang"
 	"os"
 	"path/filepath"
 	"slices"
@@ -211,9 +212,6 @@ func interactive(root, topic string, init, offer bool) error {
 	if p.err == nil && (topic == "" || topic == "agents") {
 		fmt.Println("\nAgents — only this project. Choose which agents to connect. Enter skips an agent.")
 		for _, agent := range agentChoices {
-			if filepath.Separator == '\\' && agent.id == "antigravity" {
-				continue
-			}
 			if userHook(agent.id) {
 				fmt.Printf("%s: user hook already detected. Skipping project installation.\n", agent.name)
 				if !isHome(root) && doctorHook(agent.id, filepath.Join(root, guard.ConnectionFile(agent.id, false))) {
@@ -369,7 +367,7 @@ func warnRoot(root string, c *config.Config, file string) {
 	}
 	name := verify.RestrictedRoot(c.Verify.Root, file)
 	if name != "" && !setup.Ignored(root, file) {
-		fmt.Printf("Warning: verify.root excludes %s. Before adding %s under a new root, keep it local or review the policy. No rules were changed for this file.\n", check.Clean(name), check.Clean(file))
+		fmt.Printf(lang.T("Warning: verify.root excludes %s. Before adding %s under a new root, keep it local or review the policy. No rules were changed for this file.\n"), check.Clean(name), check.Clean(file))
 	}
 }
 

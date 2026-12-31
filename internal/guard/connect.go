@@ -124,12 +124,13 @@ func globalNPM(prefix string) bool {
 // A project installed with npm can move between machines and architectures.
 // Bind its hooks to the scoped launcher, not the platform package or the PATH.
 func hookPath(agent, root string, user bool) (string, error) {
-	if filepath.Separator == '\\' && agent == "antigravity" {
-		return "", errors.New("the Antigravity hook requires Unix sh and /usr/bin/timeout and is unavailable on Windows")
-	}
 	binary, err := os.Executable()
 	if err != nil {
 		return "", err
+	}
+	// cmd.exe expands %NAME% even between quotes, and would start another file.
+	if filepath.Separator == '\\' && agent == "antigravity" && strings.Contains(binary+root, "%") {
+		return "", errors.New("the Antigravity hook cannot use a path with % on Windows")
 	}
 	binary = filepath.ToSlash(binary)
 	if strings.Contains(binary, "/_npx/") {

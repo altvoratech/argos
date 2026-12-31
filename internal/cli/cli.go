@@ -23,6 +23,7 @@ import (
 	"github.com/altvoratech/argos/internal/check"
 	"github.com/altvoratech/argos/internal/config"
 	"github.com/altvoratech/argos/internal/episode"
+	"github.com/altvoratech/argos/internal/lang"
 	"github.com/altvoratech/argos/internal/notify"
 	"github.com/altvoratech/argos/internal/probe"
 	"github.com/altvoratech/argos/internal/verify"
@@ -39,7 +40,7 @@ func (s Status) Error() string { return "worst level: " + string(s) }
 // Run executes one command line, without the program name.
 func Run(args []string) error {
 	if len(args) == 0 {
-		return showHelp(nil)
+		return panel()
 	}
 	if helpWord(args[0]) {
 		return showHelp(args[1:])
@@ -64,14 +65,19 @@ func Run(args []string) error {
 	if len(args) == 2 && (args[0] == "update" || args[0] == "init") && helpWord(args[1]) {
 		return showHelp(args[:1])
 	}
-	command, ok := map[string]func(*flag.FlagSet, []string) error{
+	commands := map[string]func(*flag.FlagSet, []string) error{
 		"init": runInit, "validate": runValidate, "doctor": runDoctor, "check": runCheck, "watch": runWatch, "episodes": runEpisodes,
 		"verify": runVerify, "impact": runImpact, "context": runContext, "requests": runRequests,
 		"skill": runSkill, "docs": runDocs, "update": runUpdate, "setup": runSetup, "uninstall": runUninstall,
 		"guard": runGuard, "allow": runAllow, "readonly": runReadOnly, "connect": runConnect, "judge": runJudge,
-	}[args[0]]
+	}
+	command, ok := commands[args[0]]
 	if !ok {
-		return fmt.Errorf("unknown command %q. See: argos help", args[0])
+		likely := nearest(args[0], append(slices.Sorted(maps.Keys(commands)), "help", "project", "user"))
+		if likely != "" {
+			likely = "argos " + likely
+		}
+		return didYouMean(fmt.Errorf("unknown command %q. See: argos help", args[0]), likely)
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -80,7 +86,7 @@ func Run(args []string) error {
 	if errors.Is(err, flag.ErrHelp) {
 		return showHelp(args[:1])
 	}
-	return err
+	return misplaced(args[0], flags, err)
 }
 
 // options are shared by the commands that read a configuration.
@@ -225,7 +231,7 @@ func runInit(flags *flag.FlagSet, args []string) error {
 	if err := errors.Join(err, f.Close()); err != nil {
 		return err
 	}
-	fmt.Printf("Created %s. Check the root disk with: argos check --config %q\n", file, filepath.ToSlash(file))
+	fmt.Printf(lang.T("Created %s. Check the root disk with: argos check --config %q\n"), file, filepath.ToSlash(file))
 	return nil
 }
 
@@ -272,11 +278,11 @@ func runValidate(flags *flag.FlagSet, args []string) error {
 			}
 		}
 	}
-	fmt.Printf("%s is valid: %s\n", c.Path, strings.Join(names, ", "))
+	fmt.Printf(lang.T("%s is valid: %s\n"), c.Path, strings.Join(names, ", "))
 	return nil
 }
 
-func warn(err error) { fmt.Fprintln(os.Stderr, "argos:", err) }
+func warn(err error) { fmt.Fprintln(os.Stderr, "argos:", lang.Text(err.Error())) }
 
 func runCheck(flags *flag.FlagSet, args []string) error {
 	var o options
@@ -407,7 +413,7 @@ func runWatch(flags *flag.FlagSet, args []string) error {
 	}
 	go func() { wg.Wait(); close(results) }()
 	if !o.json {
-		fmt.Printf("Watching %s: %d checks from %s\n", c.Name, len(list), c.Path)
+		fmt.Printf(lang.T("Watching %s: %d checks from %s\n"), c.Name, len(list), c.Path)
 	}
 	last := map[string]string{}
 	for r := range results {
@@ -484,7 +490,7 @@ func runEpisodes(flags *flag.FlagSet, args []string) error {
 		return writeJSON(os.Stdout, all, "  ")
 	}
 	if len(all) == 0 {
-		fmt.Println("No episodes yet. They are recorded by: argos watch  or  argos check --notify")
+		fmt.Println(lang.T("No episodes yet. They are recorded by: argos watch  or  argos check --notify"))
 		return nil
 	}
 	for _, e := range all {

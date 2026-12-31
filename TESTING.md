@@ -33,11 +33,17 @@ A new clone needs the hooks turned on:
 git config core.hooksPath .githooks
 ```
 
+`argos.toml` turns on `structure`, so both hooks need `souei` on `PATH`: `npm install --global @altvoratech/souei`. Without it `verify` exits with 3 and the commit stops. CI installs its own copy.
+
 The push hook tests a copy of each commit, in a temporary folder. The files on the disk may be right while the commit is broken. A secret removed in a later commit still blocks the push, because the first one would be published too.
 
 Keep both Git hooks enabled. CI runs only after the push, so rotate any secret that reached the remote. A push to `main` runs CI, not an npm release. [Publishing](#releasing-to-npm) requires a separate version tag and owner approval.
 
 Run `go test ./internal/cli -run TestInitSeparatesProjectAndMonitoring` to validate the minimal project configuration, `argos help config` examples and separate monitoring template. In a temporary project, `argos init` followed by `argos validate` should report secret detection, not a disk. With a temporary `XDG_CONFIG_HOME`, `argos init --user` should create a separate configuration that reports the root disk, not Git checks.
+
+## Languages
+
+Tests see English on any machine: only `cmd/argos` detects the language. Run `go test ./internal/lang` after adding or changing a message. It fails when a translation loses a value or an option, or when a fixed message of the CLI or a reason of the guard has no translation. The npm smoke test sets `ARGOS_LANG=en`. To see the result, run `ARGOS_LANG=pt argos project`.
 
 ## Documentation and continuity
 
@@ -117,7 +123,7 @@ With `on_missing = "ask"`, try a matching write before reading the skill. Check 
 
 ### Antigravity CLI and OpenCode v2
 
-Run `node --test scripts/opencode.test.mjs` for the OpenCode plugin contract, including saved allows, unrelated replies, cancellation, overlapping installations, incomplete reads, compaction and malformed replies. The Go guard tests cover native Antigravity decisions, launcher failures and isolation of skill reads and logs. The npm smoke test runs the generated shell hook and plugin with the packaged CLI. None of these tests runs a live model.
+Run `node --test scripts/opencode.test.mjs` for the OpenCode plugin contract, including saved allows, unrelated replies, cancellation, overlapping installations, incomplete reads, compaction and malformed replies. The Go guard tests cover native Antigravity decisions, launcher failures and isolation of skill reads and logs. The npm smoke test runs the generated shell hook and plugin with the packaged CLI. None of these tests runs a live model. `TestWindowsAntigravityLauncher` runs the Windows hook with the command line that `agy` 1.6.6 builds, `cmd /s /c "<command>"`, from a folder with spaces and `&`. `TestWindowsBashIsAnalyzed` lists the plain commands that need no review and the ones that still do.
 
 In the OpenCode terminal, request creation of an empty directory outside a disposable checkout and outside temporary scratch space. Check that **Permission required** shows the Argos reason, **Allow once** and **Reject**, without a save option. Reject the action, repeat and allow it once, then request a different directory. Expect a fresh prompt even in auto-accept mode. A model-generated question is not a permission request.
 

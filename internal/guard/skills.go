@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/altvoratech/argos/internal/lang"
 	"os"
 	"path/filepath"
 	"slices"
@@ -171,7 +172,9 @@ func (s Store) checkSkills(ctx context.Context, event Event, needs requirements)
 		switch {
 		case err != nil:
 			contextIssues[r.root] = skillProblem{"Argos could not check the project context.", "Run argos docs status and ask the user to resolve the error."}
-		case state != skills.Current:
+		// The agent's own edits make the scan stale, and only the user can
+		// refresh it. Asking about each action would not make it current.
+		case state != skills.Current && r.settings.OnMissing == "deny":
 			contextIssues[r.root] = skillProblem{"Project context is missing or stale.", "Run argos docs status. Ask the user to refresh it with argos skill update --scan, then reread the required skill."}
 		default:
 			contextIssues[r.root] = skillProblem{}
@@ -201,6 +204,11 @@ func (s Store) checkSkills(ctx context.Context, event Event, needs requirements)
 				delete(all, key)
 				changed = true
 			}
+			// Nobody can read a guide that was never generated in this checkout.
+			if problem.summary == "" && errors.Is(err, os.ErrNotExist) && r.settings.OnMissing != "deny" &&
+				(r.name == "argos" || r.name == "argos-reconcile") {
+				continue
+			}
 			switch {
 			case problem.summary != "":
 				problem.summary = "Skill " + r.name + ": " + problem.summary
@@ -224,7 +232,7 @@ func (s Store) checkSkills(ctx context.Context, event Event, needs requirements)
 				// Antigravity has just one reason. Claude treats additionalContext
 				// as a system reminder, so never include project prose there.
 				if len(guidance) < 4 && event.Adapter != "antigravity" {
-					hint := issue.Rule + " (" + r.name + "): " + problem.guidance
+					hint := issue.Rule + " (" + r.name + "): " + lang.Text(problem.guidance)
 					if r.rule.Message != "" && (event.Adapter == "omp" || event.Adapter == "pi" || event.Adapter == "opencode") {
 						hint += fmt.Sprintf(" Project note: %q", brief(r.rule.Message))
 					}

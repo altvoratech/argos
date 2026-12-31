@@ -28,9 +28,6 @@ const (
 func agentLimit(agent string) string {
 	switch agent {
 	case "antigravity":
-		if filepath.Separator == '\\' {
-			return "Antigravity hook installation is unavailable on Windows."
-		}
 		return antigravityLimit
 	case "opencode":
 		return openCodeLimit
@@ -128,9 +125,6 @@ func manageAgents(user, remove bool, names []string) error {
 	if len(names) == 0 {
 		fmt.Println("Enter skips an agent. Type q to cancel.")
 		for _, a := range agentChoices {
-			if filepath.Separator == '\\' && a.id == "antigravity" {
-				continue
-			}
 			status := agentStatus(a.id)
 			if doctorHook(a.id, filepath.Join(root, guard.ConnectionFile(a.id, user))) {
 				if !remove {

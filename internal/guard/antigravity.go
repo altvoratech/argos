@@ -4,16 +4,20 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/altvoratech/argos/internal/lang"
 	"io"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 )
 
 // Native hooks.json, not the portable plugin protocol. Antigravity runs
-// commands through sh and fails open on execution errors. Give timeout(1)
-// time to return a denial before the host's own timeout, and discard partial
-// output from failed launchers. A failure of the host or shell is still open.
+// commands through sh, or cmd.exe on Windows, and fails open on execution
+// errors. Give timeout(1) time to return a denial before the host's own
+// timeout, and discard partial output from failed launchers. Windows has no
+// such command: there guard limits its own time and prints nothing when it
+// fails. A failure of the host or shell is still open.
 func antigravityHook(command, scope string) string {
 	var path string
 	if json.Unmarshal([]byte(command), &path) != nil || !filepath.IsAbs(path) || strings.ContainsRune(path, 0) ||
@@ -23,6 +27,14 @@ func antigravityHook(command, scope string) string {
 	quoted := "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
 	run := `reply=$(/usr/bin/timeout -k 1 18 ` + quoted + ` guard --scope=` + scope + ` --adapter=antigravity 2>/dev/null) || reply=; `
 	handler := func(valid, fallback string) []map[string]any {
+		if filepath.Separator == '\\' {
+			cmd := `"` + filepath.FromSlash(path) + `" guard --scope=` + scope + ` --adapter=antigravity 2>nul || echo ` + fallback
+			// cmd.exe cannot start the npm launcher by itself.
+			if strings.HasSuffix(path, ".js") {
+				cmd = "node " + cmd
+			}
+			return []map[string]any{{"type": "command", "command": cmd, "timeout": 25}}
+		}
 		cmd := run + `case "$reply" in ` + valid + `) ;; *) reply='` + fallback + `';; esac; printf '%s\n' "$reply"`
 		return []map[string]any{{"type": "command", "command": cmd, "timeout": 25}}
 	}
@@ -38,6 +50,18 @@ func antigravityHook(command, scope string) string {
 	}
 	data, _ := json.MarshalIndent(map[string]any{"argos": group}, "", "  ")
 	return string(data) + "\n"
+}
+
+// agy 1.6.6 puts this line before the text of a file.
+var readHeader = regexp.MustCompile(`^Showing lines 1-(\d+) of (\d+)\n`)
+
+// fileText removes the header of a complete read. A partial one keeps it, and
+// so never matches the document.
+func fileText(result string) string {
+	if m := readHeader.FindStringSubmatch(result); m != nil && m[1] == m[2] {
+		return result[len(m[0]):]
+	}
+	return result
 }
 
 type antigravityEvent struct {
@@ -64,7 +88,7 @@ type antigravityDecision struct {
 // Antigravity answers one native hook on stdout. Errors must be JSON denials,
 // never a non-zero exit, a raw diagnostic or a request for a cached permission.
 func Antigravity(ctx context.Context, store Store, scope string, input io.Reader) any {
-	deny := antigravityDecision{"deny", "Argos could not verify this action."}
+	deny := antigravityDecision{"deny", lang.T("Argos could not verify this action.")}
 	const maxInput = 16 << 20
 	data, err := io.ReadAll(io.LimitReader(input, maxInput+1))
 	if err != nil || len(data) > maxInput || !utf8.Valid(data) {
@@ -114,6 +138,10 @@ func Antigravity(ctx context.Context, store Store, scope string, input io.Reader
 	}
 	answer, err := Handle(ctx, store, event)
 	if err != nil || ctx.Err() != nil {
+		// A decision means nothing here, and the user's instruction was not saved.
+		if native.Name == "PreInvocation" {
+			return map[string]string{"terminationBehavior": "terminate"}
+		}
 		return deny
 	}
 	if native.Name == "Stop" {
@@ -174,7 +202,7 @@ func (native antigravityEvent) toolEvent(event *Event) bool {
 		event.Input, _ = json.Marshal(input)
 		if event.Name == "PostToolUse" && event.Tool == "read" && !event.Failed && filepath.Base(path) == "SKILL.md" {
 			// Only the text actually returned by read_file can be evidence.
-			event.Result, _ = json.Marshal(map[string]string{"content": native.Result})
+			event.Result, _ = json.Marshal(map[string]string{"content": fileText(native.Result)})
 		}
 	case "run_command":
 		command := arg("CommandLine")

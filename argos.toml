@@ -3,6 +3,7 @@ version = 1
 name = "argos"
 
 [verify]
+structure = true
 links = true
 required = ["README.md", "README.pt-BR.md", "CHANGELOG.md", "TESTING.md", "AGENTS.md", "LICENSE", "docs/usage.md", "docs/architecture.md", "docs/roadmap.md", ".githooks/commit-msg",".githooks/pre-push","scripts/check.sh"]
 root = [

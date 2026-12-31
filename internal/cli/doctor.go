@@ -19,6 +19,7 @@ import (
 	"github.com/altvoratech/argos/internal/check"
 	"github.com/altvoratech/argos/internal/config"
 	"github.com/altvoratech/argos/internal/guard"
+	"github.com/altvoratech/argos/internal/lang"
 	"github.com/altvoratech/argos/internal/setup"
 	"github.com/altvoratech/argos/internal/skills"
 	"github.com/altvoratech/argos/internal/souei"
@@ -50,19 +51,19 @@ func doctor(flags *flag.FlagSet, args []string, projectOnly bool) error {
 		if err != nil {
 			return err
 		}
-		fmt.Println("User agent integrations (all projects). Project hooks shown for comparison only.")
+		fmt.Println(lang.T("User agent integrations (all projects). Project hooks shown for comparison only."))
 		changes, err := agentUpdates(setup.NewUser(home), home, true)
 		doctorAgents(doctorRoot(""), nil, changes.Status, nil)
 		if cfg := userMonitoringConfig(); cfg != "" {
 			if info, statErr := os.Stat(cfg); statErr == nil && info.Mode().IsRegular() {
-				fmt.Println("optional monitoring config:", check.Clean(cfg), "(separate from account hooks)")
+				fmt.Println(lang.T("optional monitoring config:"), check.Clean(cfg), lang.T("(separate from account hooks)"))
 			}
 		}
 		if err != nil {
 			return err
 		}
 		if len(changes.Preview) > 0 {
-			fmt.Println("Review available updates with: argos user update")
+			fmt.Println(lang.T("Review available updates with: argos user update"))
 		}
 		return nil
 	}
@@ -76,7 +77,7 @@ func doctor(flags *flag.FlagSet, args []string, projectOnly bool) error {
 		if !ok {
 			status, failed = "error", true
 		}
-		fmt.Printf("%s %s: %s\n", status, name, check.Clean(detail))
+		fmt.Printf("%s %s: %s\n", lang.T(status), lang.Text(name), lang.Text(check.Clean(detail)))
 	}
 	binary, err := os.Executable()
 	if err != nil {
@@ -135,7 +136,7 @@ func doctor(flags *flag.FlagSet, args []string, projectOnly bool) error {
 	if c != nil && c.Verify != nil {
 		report("Git", supported, git+" (verify needs 2.35 or newer)")
 	} else {
-		fmt.Println("optional Git:", git)
+		fmt.Println(lang.T("optional Git:"), lang.T(git))
 	}
 	if c != nil {
 		if bad := doctorEnv(c); len(bad) != 0 {
@@ -180,7 +181,7 @@ func doctor(flags *flag.FlagSet, args []string, projectOnly bool) error {
 			if needsContext(c) {
 				report("Project context", state == skills.Current, projectContextHint(state, true))
 			} else if state != skills.NoContext {
-				fmt.Println("optional Project context:", projectContextHint(state, false))
+				fmt.Println(lang.T("optional Project context:"), lang.Text(projectContextHint(state, false)))
 			}
 		}
 		if needsSouei(c.Verify) {
@@ -207,13 +208,13 @@ func doctor(flags *flag.FlagSet, args []string, projectOnly bool) error {
 	if _, err := os.Lstat(filepath.Join(root, ".git")); err == nil && supported {
 		if hooks, err := setup.GitHooks(root); err == nil {
 			for _, hook := range hooks {
-				fmt.Println("optional Git hook:", check.Clean(hook))
+				fmt.Println(lang.T("optional Git hook:"), lang.Text(check.Clean(hook)))
 			}
 		} else {
-			fmt.Println("optional Git hooks: cannot inspect the active directory; check core.hooksPath and the Argos installation")
+			fmt.Println(lang.T("optional Git hooks: cannot inspect the active directory; check core.hooksPath and the Argos installation"))
 		}
 		if info, err := os.Lstat(filepath.Join(root, setup.CIPath)); err == nil && info.Mode().IsRegular() {
-			fmt.Println("optional GitHub Actions:", setup.CIPath, "present (not validated)")
+			fmt.Println(lang.T("optional GitHub Actions:"), setup.CIPath, lang.T("present (not validated)"))
 			warnRoot(root, c, setup.CIPath)
 		}
 	}
@@ -222,7 +223,7 @@ func doctor(flags *flag.FlagSet, args []string, projectOnly bool) error {
 	}
 	projStatus, projErr := projectAgentUpdates(root)
 	if projErr != nil && len(projStatus) == 0 {
-		fmt.Println("optional Project hooks: cannot inspect project agent integrations")
+		fmt.Println(lang.T("optional Project hooks: cannot inspect project agent integrations"))
 	}
 	doctorAgents(root, c, nil, projStatus)
 	if failed {
@@ -377,36 +378,36 @@ func doctorAgents(root string, c *config.Config, userStatus, projectStatus map[s
 		var hooks []string
 		hasProject := !home && doctorHook(agent, filepath.Join(root, project))
 		if hasProject {
-			hooks = append(hooks, "project")
+			hooks = append(hooks, lang.T("project"))
 			warnRoot(root, c, project)
 		}
 		state := userStatus[agent]
 		if state == guard.Current || state == guard.Outdated || (state == "" || state == guard.Review) && userHook(agent) {
-			hooks = append(hooks, "user")
+			hooks = append(hooks, lang.T("user"))
 		}
-		detail := "no Argos hook detected"
+		detail := lang.T("no Argos hook detected")
 		if len(hooks) > 0 {
-			detail = "Argos hook: " + strings.Join(hooks, ", ")
+			detail = lang.T("Argos hook:") + " " + strings.Join(hooks, ", ")
 		}
 		if state != "" {
-			detail += "; user: " + string(state)
+			detail += "; " + lang.T("user") + ": " + lang.T(string(state))
 		}
 		if pState := projectStatus[agent]; pState != "" && (hasProject || pState == guard.Outdated || pState == guard.Review) {
-			detail += "; project: " + string(pState)
+			detail += "; " + lang.T("project") + ": " + lang.T(string(pState))
 			if pState == guard.Outdated {
 				outdatedProject = true
 			}
 		}
-		fmt.Printf("optional %s: %s; %s\n", agent, install, detail)
+		fmt.Printf(lang.T("optional %s: %s; %s\n"), agent, lang.T(install), detail)
 		if limit := agentLimit(agent); limit != "" {
-			fmt.Println("  " + limit + " File detection does not verify runtime activation.")
+			fmt.Println("  " + lang.T(limit) + " " + lang.T("File detection does not verify runtime activation."))
 		}
 		if len(hooks) == 2 {
-			fmt.Printf("Warning: both project and user hooks for %s may cause duplicate prompts. Run argos project setup agents to review removing the project hook. The global hook reads project rules.\n", agent)
+			fmt.Printf(lang.T("Warning: both project and user hooks for %s may cause duplicate prompts. Run argos project setup agents to review removing the project hook. The global hook reads project rules.\n"), agent)
 		}
 	}
 	if outdatedProject {
-		fmt.Println("Refresh outdated project hooks with: argos project update --hooks")
+		fmt.Println(lang.T("Refresh outdated project hooks with: argos project update --hooks"))
 	}
 }
 

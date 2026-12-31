@@ -4,6 +4,22 @@ Changes that affect people who use Argos. The format follows [Keep a Changelog](
 
 ## [Unreleased]
 
+### Added
+
+- Antigravity CLI connections work on Windows, for one checkout or the account. The hook runs through `cmd.exe` and refuses the action if Argos is missing, fails or takes too long. Argos cannot read PowerShell, so most commands need a review.
+- Messages in Portuguese. Argos follows the language of the system and shows English for any other. `ARGOS_LANG=pt` or `ARGOS_LANG=en` forces one. Covers agent questions and refusals, `argos project`, `argos user`, `argos doctor`, `argos check`, `argos verify` and the main help. Setup wizards and the help of each command are still in English. JSON, exit codes, commands and rule names do not change.
+- A mistyped command or an option without dashes suggests the right one: `argos init user` answers `Did you mean: argos init --user`.
+
+### Changed
+
+- `argos` without a command shows what is on and the next command to run, instead of the help. Use `argos help` for the list of commands.
+- With `on_missing = "ask"`, a stale project scan or an Argos guide that was never generated no longer asks about each action. An existing guide must still be read. `on_missing = "deny"` keeps refusing, and `argos doctor` still reports the scan.
+- On Windows, OpenCode and Antigravity CLI run plain commands such as `npm run build` or `git status` without a question. Quotes, variables, operators and other programs still need a review, and read-only mode refuses them all.
+
+### Fixed
+
+- Reads of a required skill in Antigravity CLI (`agy` 1.6.6) were never recorded, so each matching action asked again.
+
 ## [0.3.0] - 2026-12-30
 
 ### Added

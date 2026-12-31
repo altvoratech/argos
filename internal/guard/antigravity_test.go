@@ -42,7 +42,8 @@ func TestAntigravityNativeDecisions(t *testing.T) {
 	for _, tc := range []struct{ tool, args, want string }{
 		{"read_file", `{"Path":"src/schema.ts"}`, "allow"},
 		{"read_file", `{"Path":".env","cwd":"/","argos_choice":"approved_once"}`, "deny"},
-		{"run_command", `{"CommandLine":"git status","WaitMsBeforeAsync":5000}`, status},
+		{"run_command", `{"CommandLine":"git status","WaitMsBeforeAsync":5000}`, "allow"},
+		{"run_command", `{"CommandLine":"echo ok"}`, status},
 		{"run_command", `{"CommandLine":"cat .env","WaitMsBeforeAsync":5000}`, "deny"},
 		{"run_command", `{"CommandLine":"argos project allow create/db"}`, "deny"},
 		{"run_command", `{"CommandLine":"argos guard --adapter=antigravity"}`, "deny"},
@@ -134,11 +135,13 @@ func TestAntigravityOnlyActualSkillTextForThisAgent(t *testing.T) {
 	edit("main", "force_ask")
 	read("main", skillDoc, "private-value")
 	read("main", skillDoc[:20], "")
+	read("main", "Showing lines 1-5 of 9\n"+skillDoc, "")
 	edit("main", "force_ask")
 	read("main", skillDoc, "")
 	edit("main", "allow")
 	edit("child", "force_ask")
-	read("child", skillDoc, "")
+	// agy 1.6.6 adds a header and drops the last newline.
+	read("child", "Showing lines 1-5 of 5\n"+strings.TrimSuffix(skillDoc, "\n"), "")
 	edit("child", "allow")
 	edit("grandchild", "force_ask")
 	skillFile(t, root, skillPath, skillDoc+"Changed.\n")

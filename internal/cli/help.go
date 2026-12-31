@@ -4,6 +4,8 @@ import (
 	_ "embed"
 	"fmt"
 	"strings"
+
+	"github.com/altvoratech/argos/internal/lang"
 )
 
 const projectTemplate = "version = 1\n\n[verify]\n"
@@ -21,7 +23,11 @@ func helpWord(word string) bool {
 // Resolve help without loading a project or starting the requested command.
 func showHelp(topic []string) error {
 	if len(topic) == 0 {
-		fmt.Println(usage)
+		if lang.Current() == lang.Portuguese {
+			fmt.Println(usagePortuguese)
+		} else {
+			fmt.Println(usage)
+		}
 		return nil
 	}
 	if len(topic) == 1 && topic[0] == "config" {
@@ -57,6 +63,8 @@ func showHelp(topic []string) error {
 
 const usage = `Argos — an independent CLI for Git and AI coding agents.
 Argos enforces your project rules. It is not a coding agent.
+
+Without a command, argos shows what is on and the next step.
 
 Start with the scope:
   argos project         This checkout: rules, skills, hooks and next steps.
@@ -102,7 +110,8 @@ Other tools: monitoring and session analysis (available now; expansion deferred)
   judge [session]   Asks another model whether an agent did what you asked.
 
 Help: argos help verify  |  argos setup --help  |  argos help skill list
-Version: argos --version`
+Version: argos --version
+Language: ARGOS_LANG=pt or ARGOS_LANG=en. Default: the language of the system.`
 
 const commonOptions = `
   --config FILE   Default: argos.toml of the project or ~/.config/argos/argos.toml.

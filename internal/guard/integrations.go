@@ -163,11 +163,6 @@ func planAgent(plan *setup.Plan, dir, agent, file string, user bool, action Agen
 		}
 		return Absent, previous, nil
 	}
-	// Personal Antigravity settings alone must not block diagnosis or
-	// updates of the other adapters on a Windows account.
-	if filepath.Separator == '\\' && agent == "antigravity" && action == UpdateAgent && !AntigravityInstalled(old) {
-		return Absent, previous, nil
-	}
 	command, err := hookPath(agent, dir, user)
 	if err != nil {
 		return Review, previous, err

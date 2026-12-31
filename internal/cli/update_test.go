@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -271,10 +270,6 @@ func TestAgentRollbackRequiresConsentInBothScopes(t *testing.T) {
 			// historical release of either integration.
 			old := map[string][]byte{}
 			agents := []string{"antigravity", "opencode"}
-			// Antigravity cannot be installed on Windows.
-			if runtime.GOOS == "windows" {
-				agents, paths = agents[1:], paths[1:]
-			}
 			for i, agent := range agents {
 				guided(t, "y\n", scope, "connect", agent)
 				path := paths[i]

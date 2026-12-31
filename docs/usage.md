@@ -12,7 +12,7 @@ Account settings default to `%USERPROFILE%\.config\argos` and state to `%USERPRO
 
 Keep `/` in rule patterns. Guard file patterns match case-insensitively on Windows. Git checks use the spelling recorded in Git.
 
-The Bash tool of Claude Code (Git Bash), Pi (Git Bash) and Oh My Pi is checked like on Linux. The guard reads `C:\...` between quotes, `/c/...`, `/tmp` and `/dev/null`, and asks before the command starts PowerShell, cmd, WSL, a `.bat`, `.cmd`, `.ps1` or `.vbs` file, or a Windows system tool such as `reg`, `schtasks`, `icacls` or `robocopy`. OpenCode and PowerShell tools run a language that Argos cannot read: the guard asks before each command and refuses them in read-only mode. An existing denial still takes priority. Antigravity installation requires Unix tools. Test each other adapter with a disposable checkout before relying on it.
+The Bash tool of Claude Code (Git Bash), Pi (Git Bash) and Oh My Pi is checked like on Linux. The guard reads `C:\...` between quotes, `/c/...`, `/tmp` and `/dev/null`, and asks before the command starts PowerShell, cmd, WSL, a `.bat`, `.cmd`, `.ps1` or `.vbs` file, or a Windows system tool such as `reg`, `schtasks`, `icacls` or `robocopy`. OpenCode, Antigravity CLI and PowerShell tools run a language that Argos cannot read: the guard asks before each command and refuses them in read-only mode. The exception, in OpenCode and Antigravity CLI, is one plain command of `git`, `go`, `node`, `npm`, `npx`, `pnpm`, `yarn`, `bun`, `tsc` or `cargo`, without quotes, variables or operators: it follows the same rules as in Bash. An existing denial still takes priority. Test each adapter with a disposable checkout before relying on it.
 
 ## Which command do I need?
 
@@ -110,7 +110,7 @@ Built-in agent rules apply even without a configuration. Each repository can add
 
 For a single checkout run `argos connect antigravity` or `argos connect opencode` in your own terminal. Review and confirm. Neither installs the host. Start a new local session in the checkout. `doctor` can check files, not whether the host actually loaded the integration. Test a read of an empty `.env` in a disposable checkout. Repeat in a delegated task: a parent refusal alone says nothing about a child's tools.
 
-- **Antigravity CLI (`agy` 1.6.4):** check `/hooks` for the `argos` group. Other groups are preserved. Antigravity products sharing these paths can also load the hooks. The [native hook interface](https://antigravity.google/docs/hooks.md) uses `force_ask` to ignore cached approvals. Argos never sends `auto_approve`. The Linux launcher uses `/usr/bin/timeout` and returns a denial if Argos fails. **The host itself fails open** if it skips the hook, cannot run the shell or times out first. The root conversation can request read-only mode; child prompts cannot release it. There is no native compaction or session-end notification. Set skill age or use limits if a long session needs renewed reads. A project npm hook embeds the absolute launcher path: disconnect before moving the checkout.
+- **Antigravity CLI (`agy` 1.6.4):** check `/hooks` for the `argos` group. Other groups are preserved. Antigravity products sharing these paths can also load the hooks. The [native hook interface](https://antigravity.google/docs/hooks.md) uses `force_ask` to ignore cached approvals. Argos never sends `auto_approve`. The Linux launcher uses `/usr/bin/timeout` and returns a denial if Argos fails. On Windows the hook runs through `cmd.exe`, and Argos limits its own time. **The host itself fails open** if it skips the hook, cannot run the shell or times out first. The root conversation can request read-only mode; child prompts cannot release it. There is no native compaction or session-end notification. Set skill age or use limits if a long session needs renewed reads. A project npm hook embeds the absolute launcher path: disconnect before moving the checkout.
 - **OpenCode v2 (2.4.6):** the [plugin](https://github.com/anomalyco/opencode/blob/v2.4.6/packages/plugin/src/promise/tool.ts) checks local tool calls, not v1, remote machines or a session with a machine working directory. Look for **Permission required** in the main session. Only **Allow once** for this request permits the action. A saved permission, refusal, interruption, timeout or missing reply cannot approve it. Use trusted clients and plugins: software with access to the OpenCode server can answer permission requests. The plugin handles compaction, not user prompt text. Use `argos project readonly on` rather than relying on a chat instruction.
 
 Argos checks file operations and shell commands. It requests a separate decision for opaque operations such as unknown tools; it cannot inspect everything a delegated process or a remote tool does. A successful whole-file read of the required `SKILL.md` must return matching text for **that agent in that session**. An internal skill listing, a summary or a parent's read does not count. One-time decisions never create a shared permission. Explicit project permissions set by the user are still project-wide. Decisions show an actor identifier for comparison with the [optional log](#guardlog).
@@ -136,6 +136,18 @@ Run `npm run argos -- init` once, then `npm run argos -- doctor` or `npm run che
 - **Global:** `npm install --global @altvoratech/argos`. Make sure the service or cron job can find `argos` and Node, or use a native build.
 - **Missing binary:** use Node.js 18+ on Linux or Windows (x64 or arm64). Run `npm ci --include=dev --include=optional` on the target system instead of copying `node_modules`. A missing or non-executable binary exits with 3.
 - **Update or remove:** `npm update @altvoratech/argos` or `npm uninstall @altvoratech/argos` (add `--global` for global installs). Disconnect agent hooks and remove Git hook calls before uninstalling.
+
+## Language
+
+Argos shows messages in Portuguese when the system is in Portuguese, and in English otherwise. On Windows it follows the display language of the account; elsewhere it reads `LC_ALL`, `LC_MESSAGES` and `LANG`, in this order. Set `ARGOS_LANG=pt` or `ARGOS_LANG=en` to force one. Agents only see the variable if it is set where they start.
+
+The setup wizards, the help of each command and rare errors are still in English. Commands, options, `argos.toml` keys, rule names, JSON and exit codes are the same in both. Scripts should use `--json` instead of reading the text.
+
+## `argos` without a command
+
+Inside a project it shows the number of Git checks, the state of the Git hooks and the connected agents. Elsewhere it measures the disks of your user configuration. It ends with the next command to run, writes nothing and exits with 0 even when something is missing. For a full report use `argos project` or `argos doctor`.
+
+A mistyped command, or an option without its dashes, gets a suggestion. Argos never runs the suggestion by itself.
 
 ## `argos help`
 
@@ -242,7 +254,7 @@ skills = ["argos"]
 on = ["write"]
 ```
 
-`check_context` is off by default. It applies only to matching requirements for `argos` or `argos-reconcile`. Missing, unreadable or stale context uses the existing `ask` or `deny` policy. A changed document, path list, configuration or generated reference invalidates the context. Editing an existing source file alone does not. Refresh explicitly and read the updated skill. Only the required skill read is verified, not every reference or the accuracy of a model's interpretation.
+`check_context` is off by default. It applies only to matching requirements for `argos` or `argos-reconcile`. With `on_missing = "deny"`, missing or stale context refuses the action. With `"ask"` it does not ask, because only you can refresh it, and a guide that was never generated is not required; `argos doctor` reports both. Unreadable context follows either policy. A changed document, path list, configuration or generated reference invalidates the context. Editing an existing source file alone does not. Refresh explicitly and read the updated skill. Only the required skill read is verified, not every reference or the accuracy of a model's interpretation.
 
 ## `argos skill`
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/altvoratech/argos/internal/lang"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -113,11 +114,11 @@ func runVerify(flags *flag.FlagSet, args []string) error {
 		}
 		commands := verify.Commands(rules, want, event, changes)
 		if len(findings) > 0 && len(commands) > 0 {
-			fmt.Fprintln(os.Stderr, "Commands were not run because of the problems found.")
+			fmt.Fprintln(os.Stderr, lang.T("Commands were not run because of the problems found."))
 			commands = nil
 		}
 		for _, command := range commands {
-			fmt.Fprintf(os.Stderr, "running %s\n", command.Title())
+			fmt.Fprintf(os.Stderr, lang.T("running %s\n"), command.Title())
 			if f, output := verify.Run(ctx, git.Dir, command); f != nil {
 				fmt.Fprintln(os.Stderr, output)
 				findings = append(findings, *f)
@@ -139,7 +140,7 @@ func runVerify(flags *flag.FlagSet, args []string) error {
 			fmt.Printf("✗ %s\n", describe(f))
 		}
 		if len(findings) == 0 {
-			fmt.Printf("✓ verified: %s\n", strings.Join(names, ", "))
+			fmt.Printf(lang.T("✓ verified: %s\n"), strings.Join(names, ", "))
 		}
 	}
 	if len(findings) > 0 {
@@ -182,5 +183,5 @@ func describe(f verify.Finding) string {
 	if f.Commit != "" {
 		text += fmt.Sprintf("  (commit %.10s)", f.Commit)
 	}
-	return text + "\n    " + check.Clean(f.Message)
+	return text + "\n    " + lang.Text(check.Clean(f.Message))
 }

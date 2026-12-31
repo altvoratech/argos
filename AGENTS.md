@@ -35,7 +35,7 @@ go build -o "$HOME/.local/bin/argos" ./cmd/argos
 
 ## Código
 
-- Nomes, mensagens e ajuda em inglês. Um pacote por responsabilidade, sem `utils`.
+- Nomes no código em inglês. Mensagens em inglês **e** português: o texto em inglês é a chave, e a tradução vai em `internal/lang/pt.go`. Comando, opção, chave do `argos.toml`, nome de regra, JSON e código de saída não mudam com o idioma. Um pacote por responsabilidade, sem `utils`.
 - Sensor novo: struct em `internal/config`, implementação em `internal/probe`, tabela em `docs/usage.md`.
 - Regra nova: struct em `internal/config/verify.go`, implementação em `internal/verify`, tabela em `docs/usage.md`. Regra de segredo vai em `internal/verify/secrets.toml`.
 - Regra nova para agentes: implementação em `internal/policy`, com a forma normal e os desvios em `policy_test.go`, e linha na tabela de `docs/usage.md`.

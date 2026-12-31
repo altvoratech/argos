@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/altvoratech/argos/internal/lang"
 	"io"
 	"os"
 	"path/filepath"
@@ -43,9 +44,18 @@ func runGuard(flags *flag.FlagSet, args []string) error {
 	store, err := guardStore()
 	if *adapter == "antigravity" {
 		if err != nil {
-			return writeJSON(os.Stdout, map[string]string{"decision": "deny", "reason": "Argos cannot locate its state directory."}, "")
+			return writeJSON(os.Stdout, map[string]string{"decision": "deny", "reason": lang.T("Argos cannot locate its state directory.")}, "")
 		}
-		return writeJSON(os.Stdout, guard.Antigravity(ctx, store, *scope, os.Stdin), "")
+		// Antigravity lets the action run when its own timeout expires. Fail
+		// before it, with no output: the launcher then answers for the event.
+		reply := make(chan any, 1)
+		go func() { reply <- guard.Antigravity(ctx, store, *scope, os.Stdin) }()
+		select {
+		case answer := <-reply:
+			return writeJSON(os.Stdout, answer, "")
+		case <-time.After(17 * time.Second):
+			return errors.New("the Antigravity event was not verified in time")
+		}
 	}
 	event := guard.Event{Scope: *scope}
 	var answer guard.Answer
@@ -64,7 +74,7 @@ func runGuard(flags *flag.FlagSet, args []string) error {
 	}
 	if *adapter == "opencode" {
 		if err != nil {
-			answer.Specific = &guard.Specific{Event: "PreToolUse", Decision: "deny", Reason: event.Label() + " could not verify this OpenCode action."}
+			answer.Specific = &guard.Specific{Event: "PreToolUse", Decision: "deny", Reason: event.Label() + " " + lang.T("could not verify this OpenCode action.")}
 		}
 		return writeJSON(os.Stdout, answer, "")
 	}
@@ -72,7 +82,7 @@ func runGuard(flags *flag.FlagSet, args []string) error {
 		if event.Name != "" && event.Name != "PreToolUse" {
 			return err
 		}
-		answer = guard.Answer{Specific: &guard.Specific{Event: "PreToolUse", Decision: "ask", Reason: event.Label() + " could not verify this action: " + err.Error()}}
+		answer = guard.Answer{Specific: &guard.Specific{Event: "PreToolUse", Decision: "ask", Reason: event.Label() + " " + lang.T("could not verify this action:") + " " + lang.Text(err.Error())}}
 	}
 	if answer.Specific == nil {
 		return nil
@@ -110,10 +120,10 @@ func runAllow(flags *flag.FlagSet, args []string) error {
 		}
 		all = slices.DeleteFunc(all, func(p guard.Permission) bool { return p.Project != root || p.Rule == guard.ReadOnlyRule })
 		if len(all) == 0 {
-			fmt.Println("No permission is valid in this project.")
+			fmt.Println(lang.T("No permission is valid in this project."))
 		}
 		for _, p := range all {
-			fmt.Printf("%s  until %s\n", p.Rule, p.Until.Local().Format("2006-01-02 15:04"))
+			fmt.Printf(lang.T("%s  until %s\n"), p.Rule, p.Until.Local().Format("2006-01-02 15:04"))
 		}
 		return nil
 	}
@@ -135,7 +145,7 @@ func runAllow(flags *flag.FlagSet, args []string) error {
 		if err := store.Set(p); err != nil {
 			return err
 		}
-		fmt.Println("Permission ended.")
+		fmt.Println(lang.T("Permission ended."))
 		return nil
 	}
 	if *span <= 0 || *span > 24*time.Hour {
@@ -148,7 +158,7 @@ func runAllow(flags *flag.FlagSet, args []string) error {
 	if err := store.Set(p); err != nil {
 		return err
 	}
-	fmt.Printf("%s allowed until %s. To end it earlier: argos allow %s --end\n", p.Rule, p.Until.Local().Format("15:04"), p.Rule)
+	fmt.Printf(lang.T("%s allowed until %s. To end it earlier: argos allow %s --end\n"), p.Rule, p.Until.Local().Format("15:04"), p.Rule)
 	return nil
 }
 
@@ -176,14 +186,14 @@ func runReadOnly(flags *flag.FlagSet, args []string) error {
 		if slices.ContainsFunc(all, func(o guard.Permission) bool { return o.Project == root && o.Rule == p.Rule }) {
 			state = "on"
 		}
-		fmt.Println("Read-only is " + state)
+		fmt.Println(lang.T("Read-only is " + state))
 		return nil
 	case "on":
 		p.Until = time.Now().AddDate(10, 0, 0)
 		if err := store.Set(p); err != nil {
 			return err
 		}
-		fmt.Println("Agents cannot change " + root + " until: argos readonly off")
+		fmt.Printf(lang.T("Agents cannot change %s until: argos readonly off\n"), root)
 		return nil
 	case "off":
 		if err := guard.Person("off", "Agents will be able to change "+root+"."); err != nil {
@@ -192,7 +202,7 @@ func runReadOnly(flags *flag.FlagSet, args []string) error {
 		if err := store.Set(p); err != nil {
 			return err
 		}
-		fmt.Println("Read-only is off")
+		fmt.Println(lang.T("Read-only is off"))
 		return nil
 	}
 	return errors.New("use: argos readonly on  or  argos readonly off")
@@ -225,7 +235,7 @@ func runConnect(flags *flag.FlagSet, args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Created %s. It works in the next session of the agent.\n", file)
+	fmt.Printf(lang.T("Created %s. It works in the next session of the agent.\n"), file)
 	return nil
 }
 

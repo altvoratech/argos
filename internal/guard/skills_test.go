@@ -410,3 +410,22 @@ func TestSkillExpiryAndMultipleRequirements(t *testing.T) {
 	expectGuard(t, s, post, "")
 	expectGuard(t, s, edit, skillPath)
 }
+
+func TestAskDoesNotRepeatForStaleOrAbsentGuide(t *testing.T) {
+	rules := strings.Replace(skillRules, `["db"]`, `["argos"]`, 1)
+	rules = strings.Replace(rules, `on_missing = "deny"`, "on_missing = \"ask\"\ncheck_context = true", 1)
+	root := skillProject(t, rules)
+	store := Store{Dir: t.TempDir()}
+	edit := changeSchema(root)
+	expectGuard(t, store, edit, "") // never generated in this checkout
+	skillFile(t, root, skills.GeneratedPath, "---\nname: argos\ndescription: Guide.\n---\nGuide.\n")
+	answer, err := Handle(t.Context(), store, edit)
+	if err != nil || answer.Specific == nil || answer.Specific.Decision != "ask" || !strings.Contains(answer.Specific.Reason, "No current full read") {
+		t.Fatalf("an existing guide must still be read: %+v %v", answer.Specific, err)
+	}
+	read := readSkill(root)
+	read.Input, _ = json.Marshal(map[string]string{"path": skills.GeneratedPath})
+	read.Result, _ = json.Marshal(map[string]string{"content": "---\nname: argos\ndescription: Guide.\n---\nGuide.\n"})
+	expectGuard(t, store, read, "")
+	expectGuard(t, store, edit, "") // read, though the scan is not current
+}
