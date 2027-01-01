@@ -19,9 +19,14 @@ import (
 type installation struct {
 	Launcher string `json:"launcher"`
 	Digest   string `json:"digest,omitempty"`
+	Template string `json:"template,omitempty"`
 }
 
 func digest(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
+
+func templateDigest(agent string, user bool) string {
+	return digest([]byte(renderHook(agent, `"ARGOS_PATH"`, user)))[:12]
+}
 
 // IntegrationRecord is relative to the home directory pinned by the user plan.
 func IntegrationRecord(home string) (string, error) {
@@ -104,12 +109,16 @@ func PlanAgents(plan *setup.Plan, dir string, agents []string, user bool, action
 	var conflicts []error
 	changed := false
 	for _, agent := range agents {
-		file := ConnectionFile(agent, user)
+		spec, ok := LookupAgent(agent)
+		if !ok {
+			return result, errors.New("choose " + AgentList())
+		}
+		file := spec.File(user)
 		if file == "" {
-			return result, errors.New("choose claude, omp, pi, antigravity or opencode")
+			return result, errors.New("choose " + AgentList())
 		}
 		previous := installed[agent]
-		status, next, err := planAgent(plan, dir, agent, file, user, action, previous)
+		status, next, err := planAgent(plan, dir, spec, file, user, action, previous)
 		if err != nil {
 			result.Status[agent] = Review
 			conflicts = append(conflicts, fmt.Errorf("%s: %w", file, err))
@@ -152,7 +161,8 @@ func PlanAgents(plan *setup.Plan, dir string, agents []string, user bool, action
 	return result, err
 }
 
-func planAgent(plan *setup.Plan, dir, agent, file string, user bool, action AgentAction, previous installation) (AgentStatus, installation, error) {
+func planAgent(plan *setup.Plan, dir string, spec AgentSpec, file string, user bool, action AgentAction, previous installation) (AgentStatus, installation, error) {
+	agent := spec.ID
 	old, err := plan.ReadLimit(file, 1<<20)
 	if err != nil {
 		return Review, previous, err
@@ -168,10 +178,10 @@ func planAgent(plan *setup.Plan, dir, agent, file string, user bool, action Agen
 		return Review, previous, err
 	}
 	desired := []byte(renderHook(agent, command, user))
-	next := installation{Launcher: command}
+	next := installation{Launcher: command, Template: templateDigest(agent, user)}
 	erase := action == RemoveAgent
 	var write []byte
-	if agent == "claude" || agent == "antigravity" {
+	if spec.Kind == AgentSettings {
 		var prior []byte
 		if previous.Launcher != "" && previous.Launcher != command {
 			prior = []byte(renderHook(agent, previous.Launcher, user))

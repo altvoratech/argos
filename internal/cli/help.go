@@ -442,8 +442,8 @@ without requiring argos.toml. Project hooks are shown for comparison.
 
 Checks Argos, the configuration, state directory, tools and agent integrations.
 File detection does not verify runtime activation.
-` + antigravityLimit + `
-` + openCodeLimit + `
+` + agentLimit("antigravity") + `
+` + agentLimit("opencode") + `
 Reports stale project context. Use argos docs status for causes. Required
 context must be current; optional context is informational.
 It does not run sensors, contact services or change files. Missing requirements
@@ -558,8 +558,8 @@ Use a permanent native or global installation. Antigravity CLI uses
 ~/.gemini/config/hooks.json. OpenCode uses opencode/plugins/argos.js under
 $XDG_CONFIG_HOME (default ~/.config). Restart the agent after installation.
 
-` + antigravityLimit + `
-` + openCodeLimit + `
+` + agentLimit("antigravity") + `
+` + agentLimit("opencode") + `
 Approvals for these two agents apply to one action only. Each agent needs
 its own full skill read. Use argos doctor to inspect files, not live coverage.
 

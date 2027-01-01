@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/altvoratech/argos/internal/config"
 	"github.com/altvoratech/argos/internal/setup"
 )
 
@@ -26,36 +25,11 @@ var openCodePlugin string
 
 // ConnectionFile returns a path relative to the selected project or home.
 func ConnectionFile(agent string, user bool) string {
-	switch agent {
-	case "claude":
-		return ".claude/settings.json"
-	case "antigravity":
-		if user {
-			return ".gemini/config/hooks.json"
-		}
-		return ".agents/hooks.json"
-	case "opencode":
-		if !user {
-			return ".opencode/plugins/argos.js"
-		}
-		home, err := os.UserHomeDir()
-		config, configErr := config.UserDir()
-		if err != nil || configErr != nil {
-			return ""
-		}
-		file, err := filepath.Rel(home, filepath.Join(config, "opencode/plugins/argos.js"))
-		if err != nil {
-			return ""
-		}
-		return filepath.ToSlash(file)
-	case "omp", "pi":
-		dir := "." + agent
-		if user {
-			dir += "/agent"
-		}
-		return dir + "/extensions/argos.ts"
+	spec, ok := LookupAgent(agent)
+	if !ok {
+		return ""
 	}
-	return ""
+	return spec.File(user)
 }
 
 const claude = `{
@@ -150,7 +124,7 @@ func hookPath(agent, root string, user bool) (string, error) {
 		default:
 			binary = "../../" + launcher
 		}
-	} else if agent != "claude" && agent != "antigravity" {
+	} else if spec, ok := LookupAgent(agent); ok && spec.Kind == AgentExtension {
 		if filepath.Separator == '\\' {
 			if strings.HasPrefix(binary, "//") {
 				return "", errors.New("agent integrations require a local installation")
@@ -240,10 +214,11 @@ func previousExtension(agent string, old []byte, command string) bool {
 
 // PlanConnection only merges project settings after a guided preview.
 func PlanConnection(plan *setup.Plan, agent, dir string, merge bool) (string, bool, error) {
-	file := ConnectionFile(agent, false)
-	if file == "" {
-		return "", false, fmt.Errorf("unknown agent %q. There are: claude, omp, pi, antigravity, opencode", agent)
+	spec, ok := LookupAgent(agent)
+	if !ok {
+		return "", false, fmt.Errorf("unknown agent %q. There are: %s", agent, AgentList())
 	}
+	file := spec.File(false)
 	command, err := hookPath(agent, dir, false)
 	if err != nil {
 		return "", false, err
@@ -260,7 +235,7 @@ func PlanConnection(plan *setup.Plan, agent, dir string, merge bool) (string, bo
 		if string(old) == content {
 			return file, false, nil
 		}
-		if agent != "claude" && agent != "antigravity" {
+		if spec.Kind == AgentExtension {
 			if previousExtension(agent, old, command) {
 				return "", false, fmt.Errorf("%s is outdated. Run: argos update", file)
 			}

@@ -16,6 +16,7 @@ Changes that affect people who use Argos. The format follows [Keep a Changelog](
 - With `on_missing = "ask"`, a stale project scan or an Argos guide that was never generated no longer asks about each action. An existing guide must still be read. `on_missing = "deny"` keeps refusing, and `argos doctor` still reports the scan.
 - On Windows, OpenCode and Antigravity CLI run plain commands such as `npm run build` or `git status` without a question. Variables and other programs still need a review, and read-only mode refuses them all.
 - On Windows, the guard understands PowerShell commands that only read, such as `Get-ChildItem`, `Get-Content` and `Select-String`, in OpenCode, Antigravity CLI and PowerShell tools. They run without a question, also in read-only mode. Files with secrets and the `deny` rules of the project still apply. Anything that Argos does not understand entirely is reviewed as before.
+- Agent hook definitions are now centralized in a single `guard.Agents` registry, and user integration records (`integrations.json`) store an optional `template` digest for backward-compatible template tracking.
 
 ### Fixed
 

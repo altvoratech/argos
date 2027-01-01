@@ -14,32 +14,32 @@ import (
 	"github.com/altvoratech/argos/internal/setup"
 )
 
-var agentChoices = []struct{ id, name string }{
-	{"claude", "Claude Code"}, {"omp", "Oh My Pi"}, {"pi", "Pi"},
-	{"antigravity", "Antigravity CLI (agy)"}, {"opencode", "OpenCode v2"},
-}
-
-const (
-	agentNames       = "claude|omp|pi|antigravity|opencode"
-	antigravityLimit = "Antigravity CLI (agy 1.6.4): runtime hook failures can fail open and let actions run."
-	openCodeLimit    = "OpenCode v2 only: checks require the plugin to load and receive the tool event."
+var (
+	agentChoices = func() []struct{ id, name string } {
+		agents := guard.Agents()
+		out := make([]struct{ id, name string }, len(agents))
+		for i, a := range agents {
+			out[i] = struct{ id, name string }{a.ID, a.Name}
+		}
+		return out
+	}()
+	agentNames = guard.AgentNames()
 )
 
 func agentLimit(agent string) string {
-	switch agent {
-	case "antigravity":
-		return antigravityLimit
-	case "opencode":
-		return openCodeLimit
+	spec, ok := guard.LookupAgent(agent)
+	if !ok {
+		return ""
 	}
-	return ""
+	return spec.Limit
 }
 
 func agentStatus(agent string) string {
-	if agent == "antigravity" {
-		agent = "agy"
+	bin := agent
+	if spec, ok := guard.LookupAgent(agent); ok && spec.CLI != "" {
+		bin = spec.CLI
 	}
-	if _, err := exec.LookPath(agent); err == nil {
+	if _, err := exec.LookPath(bin); err == nil {
 		return "on PATH"
 	}
 	return "not on PATH"
